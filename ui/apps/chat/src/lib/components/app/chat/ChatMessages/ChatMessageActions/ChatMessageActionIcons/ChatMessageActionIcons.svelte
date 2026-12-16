@@ -12,7 +12,7 @@
 	import { SHARE_ACTION } from '#lib/constants/index.ts';
 	import { getChatMessageActionsContext, getChatMessageEditContext } from '#lib/contexts/index.ts';
 	import { conversationsStore } from '#lib/stores/index.ts';
-	import { untrack } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 
 	interface Props {
 		justify: 'start' | 'end';
@@ -22,6 +22,8 @@
 		showRawOutputSwitch?: boolean;
 		rawOutputEnabled?: boolean;
 		onRawOutputToggle?: (enabled: boolean) => void;
+		/** Extra content pinned to the far right of the row, past the raw-output switch. */
+		trailing?: Snippet;
 	}
 
 	// Under a message the actions are furniture: a size down from a button, quiet until the pointer
@@ -35,7 +37,8 @@
 		onRawOutputToggle,
 		onRegenerate,
 		rawOutputEnabled = false,
-		showRawOutputSwitch = false
+		showRawOutputSwitch = false,
+		trailing
 	}: Props = $props();
 
 	const messageActions = getChatMessageActionsContext();
@@ -139,6 +142,12 @@
 				checked={rawOutputEnabled}
 				onCheckedChange={(checked) => onRawOutputToggle?.(checked)}
 			/>
+		</div>
+	{/if}
+
+	{#if trailing}
+		<div class="flex items-center">
+			{@render trailing()}
 		</div>
 	{/if}
 </div>
