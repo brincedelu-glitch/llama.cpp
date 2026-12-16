@@ -412,7 +412,7 @@ export { default as ChatMessageActionCardContinueRequest } from './ChatMessages/
  * for assistant messages.
  */
 export { default as ChatMessageActionIcons } from './ChatMessages/ChatMessageActions/ChatMessageActionIcons/ChatMessageActionIcons.svelte';
-
+export { default as ChatMessageTts } from './ChatMessages/ChatMessageActions/ChatMessageTts/ChatMessageTts.svelte';
 /**
  * Navigation controls for message siblings (conversation branches). Displays
  * prev/next arrows with current position counter (e.g., "2/5"). Enables users
