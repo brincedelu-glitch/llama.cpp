@@ -8,7 +8,8 @@
 		ChatMessageAssistantResponse,
 		ChatMessageAssistantStatistics,
 		ChatMessageContextMenu,
-		ChatMessageEditForm
+		ChatMessageEditForm,
+		ChatMessageTts
 	} from '#lib/components/app/index.ts';
 	import { SETTINGS_KEYS } from '#lib/constants/index.ts';
 	import { getChatMessageEditContext } from '#lib/contexts/index.ts';
@@ -241,7 +242,11 @@
 				{onRegenerate}
 				rawOutputEnabled={showRawOutput}
 				showRawOutputSwitch={currentConfig.showRawOutputSwitch}
-			/>
+			>
+				{#snippet trailing()}
+					<ChatMessageTts text={message.content} />
+				{/snippet}
+			</ChatMessageActionIcons>
 		</div>
 	{/if}
 </div>
