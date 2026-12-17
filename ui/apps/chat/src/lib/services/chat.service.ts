@@ -79,7 +79,7 @@ interface ResumableStreamState {
 function streamStorageKey(conversationId: string): string {
 	return STREAM_RESUME_LOCALSTORAGE_KEY_PREFIX + conversationId;
 }
-unction withTimeMarker(text: string, timestamp?: number, role?: string): string {
+function withTimeMarker(text: string, timestamp?: number, role?: string): string {
 	if (role !== MessageRole.USER || !timestamp) return text;
 
 	const time = new Date(timestamp).toLocaleTimeString('fr-FR', {
