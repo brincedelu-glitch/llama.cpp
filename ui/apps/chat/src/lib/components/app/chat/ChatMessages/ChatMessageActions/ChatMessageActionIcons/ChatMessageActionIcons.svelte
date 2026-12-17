@@ -12,7 +12,8 @@
 	import { SHARE_ACTION } from '#lib/constants/index.ts';
 	import { getChatMessageActionsContext, getChatMessageEditContext } from '#lib/contexts/index.ts';
 	import { conversationsStore } from '#lib/stores/index.ts';
-	import { untrack, type Snippet } from 'svelte';
+	import type { Snippet } from 'svelte';
+	import { untrack } from 'svelte';
 
 	interface Props {
 		justify: 'start' | 'end';
@@ -22,7 +23,7 @@
 		showRawOutputSwitch?: boolean;
 		rawOutputEnabled?: boolean;
 		onRawOutputToggle?: (enabled: boolean) => void;
-		/** Extra content pinned to the far right of the row, past the raw-output switch. */
+		/** Extra content pinned at the far end of the row, after the icon group. */
 		trailing?: Snippet;
 	}
 
