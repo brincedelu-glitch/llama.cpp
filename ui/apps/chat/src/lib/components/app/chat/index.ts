@@ -412,6 +412,7 @@ export { default as ChatMessageActionCardContinueRequest } from './ChatMessages/
  * for assistant messages.
  */
 export { default as ChatMessageActionIcons } from './ChatMessages/ChatMessageActions/ChatMessageActionIcons/ChatMessageActionIcons.svelte';
+export { default as ChatMessageAssistantAvatar } from './ChatMessages/ChatMessageActions/ChatMessageAssistantAvatar/ChatMessageAssistantAvatar.svelte';
 export { default as ChatMessageTts } from './ChatMessages/ChatMessageActions/ChatMessageTts/ChatMessageTts.svelte';
 /**
  * Navigation controls for message siblings (conversation branches). Displays
