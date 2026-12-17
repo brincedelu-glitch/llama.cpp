@@ -79,7 +79,16 @@ interface ResumableStreamState {
 function streamStorageKey(conversationId: string): string {
 	return STREAM_RESUME_LOCALSTORAGE_KEY_PREFIX + conversationId;
 }
+unction withTimeMarker(text: string, timestamp?: number, role?: string): string {
+	if (role !== MessageRole.USER || !timestamp) return text;
 
+	const time = new Date(timestamp).toLocaleTimeString('fr-FR', {
+		hour: '2-digit',
+		minute: '2-digit'
+	});
+
+	return `[${time}] ${text}`;
+}
 export class ChatService {
 	// Per-chunk localStorage writes are throttled to at most one per
 	// conversation per interval (saveStreamStateThrottled). The resume offset
@@ -202,7 +211,7 @@ export class ChatService {
 
 		if (!message.extra || message.extra.length === 0) {
 			const result: ApiChatMessageData = {
-				content: message.content,
+				content: withTimeMarker(message.content, message.timestamp, message.role),
 				role: message.role as MessageRole
 			};
 
@@ -283,7 +292,7 @@ export class ChatService {
 
 		if (message.content) {
 			contentParts.push({
-				text: message.content,
+				text: withTimeMarker(message.content, message.timestamp, message.role),
 				type: ContentPartType.TEXT
 			});
 		}
