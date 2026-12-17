@@ -352,9 +352,13 @@ export class ChatMessageFlows {
 	): Promise<void> {
 		const activeConv = conversationsStore.activeConversation;
 
-        if (!activeConv) return;
+     if (!activeConv) return;
 
-		let result = this.getMessageByIdWithRole(messageId, MessageRole.USER);
+     // editing a message while its reply is still generating cuts that reply
+     // short instead of silently refusing the edit, same as updateMessage above
+     if (this.host.isChatLoadingInternal(activeConv.id)) await this.host.stopGeneration();
+
+     let result = this.getMessageByIdWithRole(messageId, MessageRole.USER);
 
 		if (!result) result = this.getMessageByIdWithRole(messageId, MessageRole.SYSTEM);
 
