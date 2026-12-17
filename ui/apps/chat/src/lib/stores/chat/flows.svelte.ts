@@ -352,7 +352,7 @@ export class ChatMessageFlows {
 	): Promise<void> {
 		const activeConv = conversationsStore.activeConversation;
 
-		if (!activeConv || this.host.isChatLoadingInternal(activeConv.id)) return;
+        if (!activeConv) return;
 
 		let result = this.getMessageByIdWithRole(messageId, MessageRole.USER);
 
