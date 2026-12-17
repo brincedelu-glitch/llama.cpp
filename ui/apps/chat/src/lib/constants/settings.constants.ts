@@ -872,9 +872,17 @@ function getAllSettings(): SettingsEntry[] {
 }
 
 /** Flat config object stored in localStorage. */
-export const SETTING_CONFIG_DEFAULT: Record<string, SettingsConfigValue> = Object.fromEntries(
-	getAllSettings().map((s) => [s.key, s.defaultValue])
-) as Record<string, SettingsConfigValue>;
+/** Flat config object stored in localStorage. */
+	export const SETTING_CONFIG_DEFAULT: Record<string, SettingsConfigValue> = {
+		...(Object.fromEntries(getAllSettings().map((s) => [s.key, s.defaultValue])) as Record<
+			string,
+			SettingsConfigValue
+		>),
+		// a data: URL, set from the file picker in SettingsAssistantAvatar; kept out of the
+		// generic field registry since it has no field type of its own (an upload, not a
+		// checkbox/text/select), so it sits here next to the fields built from that registry
+		[SETTINGS_KEYS.ASSISTANT_AVATAR]: ''
+	};
 
 /** Help text for every setting (including non-UI). */
 export const SETTING_CONFIG_INFO: Record<string, string> = Object.fromEntries(
