@@ -20,6 +20,7 @@
 	import { RefreshCw, RotateCcw, SlidersHorizontal } from '@lucide/svelte';
 	import { SearchInput } from '#lib/components/app/index.ts';
 	import {
+		SettingsAssistantAvatar,
 		SettingsChatFieldsInset,
 		SettingsChatImportExportTab,
 		SettingsChatMcpServersTab,
@@ -403,6 +404,8 @@
 			</button>
 		{/each}
 	</InsetList>
+
+	<SettingsAssistantAvatar />
 
 	<SettingsChatFieldsInset
 		fields={displayFields}
