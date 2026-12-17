@@ -1,6 +1,10 @@
+<!--
+	Reads a message aloud with the browser's own speechSynthesis voices. Strips markdown first
+	so the voice does not read out asterisks, backticks or link syntax.
+-->
 <script lang="ts">
-	import { ActionIcon } from '@ggml-org/llama-ui/app/actions';
-	import { Volume2, Square } from '@lucide/svelte';
+	import { ActionIcon } from '#lib/components/app/index.ts';
+	import { Square, Volume2 } from '@lucide/svelte';
 
 	interface Props {
 		text: string;
@@ -11,8 +15,6 @@
 	let isSpeaking = $state(false);
 	let utterance: SpeechSynthesisUtterance | null = null;
 
-	// Markdown source read aloud as-is sounds odd (fences, links, stars); strip it down
-	// to plain words before it reaches the synthesizer.
 	function toSpokenText(markdown: string): string {
 		return markdown
 			.replace(/```[\s\S]*?```/g, '')
@@ -27,8 +29,8 @@
 		const voices = speechSynthesis.getVoices();
 
 		return (
-			voices.find((v) => v.lang.startsWith('fr') && /female|femme/i.test(v.name)) ??
-			voices.find((v) => v.lang.startsWith('fr'))
+			voices.find((voice) => voice.lang.startsWith('fr') && /female|femme/i.test(voice.name)) ??
+			voices.find((voice) => voice.lang.startsWith('fr'))
 		);
 	}
 
@@ -52,7 +54,7 @@
 </script>
 
 <ActionIcon
-	class="text-muted-foreground hover:text-foreground"
+	class="size-5 text-muted-foreground hover:text-foreground"
 	icon={isSpeaking ? Square : Volume2}
 	onclick={toggle}
 	tooltip={isSpeaking ? 'Stop' : 'Read aloud'}
