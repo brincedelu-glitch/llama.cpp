@@ -16,7 +16,12 @@
 	import { MessageRole } from '#lib/enums/index.ts';
 	import { useProcessingState } from '#lib/hooks/use-processing-state.svelte.ts';
 	import { chatStore, modelsStore, serverStore, settingsStore } from '#lib/stores/index.ts';
-	import { hasAgenticContent, modelLoadProgressText } from '#lib/utils/index.ts';
+	import {
+		formatLocalIso,
+		formatRelativeTime,
+		hasAgenticContent,
+		modelLoadProgressText
+	} from '#lib/utils/index.ts';
 
 	interface Props {
 		class?: string;
@@ -244,6 +249,13 @@
 				showRawOutputSwitch={currentConfig.showRawOutputSwitch}
 			>
 				{#snippet trailing()}
+					<span
+						class="text-caption text-muted-foreground mr-1 select-none"
+						title={formatLocalIso(new Date(message.timestamp))}
+					>
+						{formatRelativeTime(message.timestamp)}
+					</span>
+
 					<ChatMessageTts text={message.content} />
 				{/snippet}
 			</ChatMessageActionIcons>
