@@ -83,6 +83,8 @@ export { default as SettingsChatImportExportSection } from './SettingsChat/Setti
  * The few settings most people change, as rows with a toggle group, a switch or a text.
  */
 export { default as SettingsChatEssentials } from './SettingsChat/SettingsChatEssentials.svelte';
+export { default as SettingsAssistantAvatar } from './SettingsChat/SettingsAssistantAvatar.svelte';
+
 
 /**
  * Form fields renderer for individual settings. Generates appropriate input
