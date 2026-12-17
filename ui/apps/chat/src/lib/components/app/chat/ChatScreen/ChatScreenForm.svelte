@@ -9,6 +9,7 @@
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount, tick, untrack } from 'svelte';
+	import { toast } from 'svelte-sonner';
 
 	interface Props {
 		class?: string;
@@ -149,7 +150,14 @@
 		clearDraft();
 
 		// called in the same task: the page still sees the form as it was sent (expanded or not)
-		const success = await onSend?.(messageToSend, filesToSend, attachmentsToSend);
+		let success = false;
+
+		try {
+			success = await onSend?.(messageToSend, filesToSend, attachmentsToSend) ?? false;
+		} catch (error) {
+			console.error('Failed to send message:', error);
+			toast.error('Failed to send the message, your draft was restored');
+		}
 
 		if (!success) {
 			message = messageToSend;
