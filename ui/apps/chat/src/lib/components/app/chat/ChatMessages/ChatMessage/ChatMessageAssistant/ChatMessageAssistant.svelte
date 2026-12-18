@@ -14,11 +14,10 @@
 	} from '#lib/components/app/index.ts';
 	import { SETTINGS_KEYS } from '#lib/constants/index.ts';
 	import { getChatMessageEditContext } from '#lib/contexts/index.ts';
-	import { AgenticSectionType, MessageRole } from '#lib/enums/index.ts';
+	import { MessageRole } from '#lib/enums/index.ts';
 	import { useProcessingState } from '#lib/hooks/use-processing-state.svelte.ts';
 	import { chatStore, modelsStore, serverStore, settingsStore } from '#lib/stores/index.ts';
 	import {
-		deriveAgenticSections,
 		formatLocalIso,
 		formatRelativeTime,
 		hasAgenticContent,
@@ -52,7 +51,6 @@
 
 	let currentConfig = $derived(settingsStore.config);
 	let isRouter = $derived(serverStore.isRouterMode);
-
 	let assistantAvatar = $derived(currentConfig[SETTINGS_KEYS.ASSISTANT_AVATAR] as string);
 
 	let showRawOutput = $state(false);
@@ -61,18 +59,6 @@
 	// a basic chat reply is just its reasoning and its answer. A live reply
 	// becomes a trace the moment its first tool call streams in.
 	const isAgentTrace = $derived(hasAgenticContent(message, toolMessages));
-
-	// What the TTS button reads: the answer text alone, not the tool calls or their
-	// raw results, so a turn that called tools is read the same as a plain reply.
-	const spokenText = $derived.by(() => {
-		const sections = deriveAgenticSections(message, toolMessages, [], false);
-		const textSections = sections
-			.filter((section) => section.type === AgenticSectionType.TEXT)
-			.map((section) => section.content)
-			.join('\n\n');
-
-		return textSections || message.content || '';
-	});
 
 	let isCurrentlyLoading = $derived(chatStore.isLoading);
 	let isStreaming = $derived(chatStore.isStreaming());
@@ -189,102 +175,98 @@
 	});
 </script>
 
-<div class="flex w-full items-start gap-3 {className}">
-	{#if assistantAvatar?.startsWith('data:image/')}
-		<div class="pt-0.5">
-			<ChatMessageAssistantAvatar src={assistantAvatar} />
+<div
+	bind:this={assistantEl}
+	style:--assistant-margin-top={assistantMarginTop > 0 ? `${assistantMarginTop}px` : undefined}
+	style:--last-user-message-height={lastUserMessageHeight > 0
+		? `${lastUserMessageHeight}px`
+		: undefined}
+	aria-label="Assistant message with actions"
+	class="chat-message-assistant text-md group w-full leading-7.5 {className}"
+	role="group"
+>
+	{#if editCtx.isEditing}
+		<ChatMessageEditForm />
+	{:else}
+		<ChatMessageContextMenu
+			disabled={!message.timestamp}
+			onContinue={currentConfig.enableContinueGeneration ? onContinue : undefined}
+			{onRegenerate}
+			role={MessageRole.ASSISTANT}
+		>
+			{#if showRawOutput}
+				<ChatMessageAssistantRawOutput {message} {toolMessages} />
+
+				{#if statusText}
+					<ChatMessageAssistantProcessingInfo text={statusText} />
+				{/if}
+			{:else if isAgentTrace}
+				<ChatMessageAgentTrace
+					{isLastAssistantMessage}
+					isStreaming={chatStore.isStreaming()}
+					{message}
+					{statusText}
+					{toolMessages}
+				/>
+			{:else}
+				<ChatMessageAssistantResponse
+					{isLastAssistantMessage}
+					isStreaming={chatStore.isStreaming()}
+					{message}
+					{statusText}
+				/>
+			{/if}
+		</ChatMessageContextMenu>
+	{/if}
+
+	{#if displayedModel}
+		<div class={['info my-4 grid gap-4 tabular-nums', hidesStatsUntilHover && 'message-meta']}>
+			<div class="inline-flex flex-wrap items-start gap-2 text-caption text-muted-foreground">
+				<ChatMessageAssistantModel
+					{displayedModel}
+					isLoading={chatStore.isLoading}
+					{isRouter}
+					{onRegenerate}
+				/>
+
+				<ChatMessageAssistantStatistics
+					isLoading={chatStore.isLoading}
+					{message}
+					{processingState}
+					showMessageStats={currentConfig.showMessageStats}
+				/>
+			</div>
 		</div>
 	{/if}
 
-	<div
-		bind:this={assistantEl}
-		style:--assistant-margin-top={assistantMarginTop > 0 ? `${assistantMarginTop}px` : undefined}
-		style:--last-user-message-height={lastUserMessageHeight > 0
-			? `${lastUserMessageHeight}px`
-			: undefined}
-		aria-label="Assistant message with actions"
-		class="chat-message-assistant text-md group w-full min-w-0 leading-7.5"
-		role="group"
-	>
-		{#if editCtx.isEditing}
-			<ChatMessageEditForm />
-		{:else}
-			<ChatMessageContextMenu
-				disabled={!message.timestamp}
-				{onContinue}
+	{#if message.timestamp && !editCtx.isEditing}
+		<div class={isLastAssistantMessage ? undefined : 'message-meta'}>
+			<ChatMessageActionIcons
+				actionsPosition="left"
+				justify="start"
+				onContinue={currentConfig.enableContinueGeneration ? onContinue : undefined}
+				onRawOutputToggle={(enabled) => (showRawOutput = enabled)}
 				{onRegenerate}
-				role={MessageRole.ASSISTANT}
+				rawOutputEnabled={showRawOutput}
+				showRawOutputSwitch={currentConfig.showRawOutputSwitch}
 			>
-				{#if showRawOutput}
-					<ChatMessageAssistantRawOutput {message} {toolMessages} />
-
-					{#if statusText}
-						<ChatMessageAssistantProcessingInfo text={statusText} />
+				{#snippet trailing()}
+					{#if assistantAvatar?.startsWith('data:image/')}
+						<ChatMessageAssistantAvatar src={assistantAvatar} />
 					{/if}
-				{:else if isAgentTrace}
-					<ChatMessageAgentTrace
-						{isLastAssistantMessage}
-						isStreaming={chatStore.isStreaming()}
-						{message}
-						{statusText}
-						{toolMessages}
-					/>
-				{:else}
-					<ChatMessageAssistantResponse
-						{isLastAssistantMessage}
-						isStreaming={chatStore.isStreaming()}
-						{message}
-						{statusText}
-					/>
-				{/if}
-			</ChatMessageContextMenu>
-		{/if}
 
-		{#if displayedModel}
-			<div class={['info my-4 grid gap-4 tabular-nums', hidesStatsUntilHover && 'message-meta']}>
-				<div class="inline-flex flex-wrap items-start gap-2 text-caption text-muted-foreground">
-					<ChatMessageAssistantModel
-						{displayedModel}
-						isLoading={chatStore.isLoading}
-						{isRouter}
-						{onRegenerate}
-					/>
+					<span
+						class="text-caption text-muted-foreground mr-1 select-none"
+						title={formatLocalIso(new Date(message.timestamp))}
+					>
+						{formatRelativeTime(message.timestamp)}
+					</span>
 
-					<ChatMessageAssistantStatistics
-						isLoading={chatStore.isLoading}
-						{message}
-						{processingState}
-						showMessageStats={currentConfig.showMessageStats}
-					/>
-				</div>
-			</div>
-		{/if}
-
-		{#if message.timestamp && !editCtx.isEditing}
-			<div class={isLastAssistantMessage ? undefined : 'message-meta'}>
-				<ChatMessageActionIcons
-					actionsPosition="left"
-					justify="start"
-					{onContinue}
-					onRawOutputToggle={(enabled) => (showRawOutput = enabled)}
-					{onRegenerate}
-					rawOutputEnabled={showRawOutput}
-					showRawOutputSwitch={currentConfig.showRawOutputSwitch}
-				>
-					{#snippet trailing()}
-						<span
-							class="text-caption text-muted-foreground mr-1 select-none"
-							title={formatLocalIso(new Date(message.timestamp))}
-						>
-							{formatRelativeTime(message.timestamp)}
-						</span>
-
-						<ChatMessageTts text={spokenText} />
-					{/snippet}
-				</ChatMessageActionIcons>
-			</div>
-		{/if}
-	</div>
+					<ChatMessageTts text={message.content} />
+				{/snippet}
+			</ChatMessageActionIcons>
+		</div>
+	{/if}
 </div>
 
 <style>
