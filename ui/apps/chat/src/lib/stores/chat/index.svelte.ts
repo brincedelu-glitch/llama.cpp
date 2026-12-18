@@ -192,7 +192,10 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 		return message;
 	}
-	async addSystemPrompt(draft?: { message: string; files: ChatUploadedFile[] }): Promise<void> {
+		async addSystemPrompt(
+		draft?: { message: string; files: ChatUploadedFile[] },
+		openEditor = true
+	): Promise<void> {
 		let activeConv = conversationsStore.activeConversation;
 
 		if (!activeConv) {
@@ -213,7 +216,7 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			);
 
 			if (existingSystemMessage) {
-				this.pendingEditMessageId = existingSystemMessage.id;
+				if (openEditor) this.pendingEditMessageId = existingSystemMessage.id;
 
 				if (!conversationsStore.activeMessages.some((m) => m.id === existingSystemMessage.id))
 					conversationsStore.activeMessages.unshift(existingSystemMessage);
