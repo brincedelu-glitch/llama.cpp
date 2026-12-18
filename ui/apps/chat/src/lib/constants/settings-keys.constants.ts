@@ -89,6 +89,10 @@ export const SETTINGS_KEYS = {
 	TYP_P: 'typ_p',
 	// Voice
 	VOICE_AUTO_GAIN: 'voiceAutoGain',
+	TTS_ENGINE: 'ttsEngine',
+	TTS_LANG: 'ttsLang',
+	TTS_SERVER_URL: 'ttsServerUrl',
+	TTS_VOICE: 'ttsVoice',
 	VOICE_BOOST: 'voiceBoost',
 	VOICE_ECHO_CANCELLATION: 'voiceEchoCancellation',
 	VOICE_INPUT_MODE: 'voiceInputMode',
