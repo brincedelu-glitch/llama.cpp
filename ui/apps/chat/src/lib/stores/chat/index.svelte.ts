@@ -258,7 +258,7 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			}
 
 			conversationsStore.activeMessages.unshift(systemMessage);
-			this.pendingEditMessageId = systemMessage.id;
+			if (openEditor) this.pendingEditMessageId = systemMessage.id;
 			conversationsStore.updateConversationTimestamp();
 		} catch (error) {
 			console.error('Failed to add system prompt:', error);
@@ -775,11 +775,11 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			return;
 		}
 
-		await this.addSystemPrompt();
+		await this.addSystemPrompt(undefined, false);
 
-		const id = this.pendingEditMessageId;
-
-		this.pendingEditMessageId = null;
+		const id = conversationsStore.activeMessages.find(
+			(m) => m.role === MessageRole.SYSTEM
+		)?.id;
 
 		if (!id) return;
 
