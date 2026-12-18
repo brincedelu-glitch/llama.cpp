@@ -82,12 +82,19 @@ function streamStorageKey(conversationId: string): string {
 function withTimeMarker(text: string, timestamp?: number, role?: string): string {
 	if (role !== MessageRole.USER || !timestamp) return text;
 
-	const time = new Date(timestamp).toLocaleTimeString('fr-FR', {
+	const d = new Date(timestamp);
+	const date = d.toLocaleDateString('fr-FR', {
+		weekday: 'long',
+		day: '2-digit',
+		month: 'long',
+		year: 'numeric'
+	});
+	const time = d.toLocaleTimeString('fr-FR', {
 		hour: '2-digit',
 		minute: '2-digit'
 	});
 
-	return `[${time}] ${text}`;
+	return `[${date}, ${time}] ${text}`;
 }
 export class ChatService {
 	// Per-chunk localStorage writes are throttled to at most one per
