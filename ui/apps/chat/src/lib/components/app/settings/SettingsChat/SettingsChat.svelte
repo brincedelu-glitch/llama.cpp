@@ -436,8 +436,10 @@
 				activeSection.slug === SETTINGS_SECTION_SLUGS.GENERAL ? 'space-y-5' : 'space-y-8'
 			]}
 		>
-			{#if activeSection.slug === SETTINGS_SECTION_SLUGS.GENERAL}
+				{#if activeSection.slug === SETTINGS_SECTION_SLUGS.GENERAL}
 				{@render essentials(displayFields)}
+
+				<SettingsAssistantAvatar />
 
 				{#if form.apiKeyRequired}
 					<SettingsChatFields
