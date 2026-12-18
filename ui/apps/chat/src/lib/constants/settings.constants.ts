@@ -499,6 +499,55 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 				label: 'Transcription language',
 				placeholder: 'Automatic',
 				type: SettingsFieldType.INPUT
+			},
+			{
+				defaultValue: 'browser',
+				help: 'Browser voices need nothing extra. The Supertonic option speaks through your local Supertonic server (start_servers.bat), with a steadier voice.',
+				key: SETTINGS_KEYS.TTS_ENGINE,
+				label: 'Read-aloud voice engine',
+				options: [
+					{ label: 'Browser voices', value: 'browser' },
+					{ label: 'Local Supertonic server', value: 'supertonic' }
+				],
+				type: SettingsFieldType.SELECT
+			},
+			{
+				defaultValue: 'http://127.0.0.1:7788',
+				help: 'Address of your Supertonic server. Used only when the engine above is set to Supertonic.',
+				key: SETTINGS_KEYS.TTS_SERVER_URL,
+				label: 'Supertonic server address',
+				type: SettingsFieldType.INPUT
+			},
+			{
+				defaultValue: 'F1',
+				help: 'Which Supertonic voice to use.',
+				key: SETTINGS_KEYS.TTS_VOICE,
+				label: 'Supertonic voice',
+				options: [
+					{ label: 'F1', value: 'F1' },
+					{ label: 'F2', value: 'F2' },
+					{ label: 'F3', value: 'F3' },
+					{ label: 'F4', value: 'F4' },
+					{ label: 'F5', value: 'F5' },
+					{ label: 'M1', value: 'M1' },
+					{ label: 'M2', value: 'M2' },
+					{ label: 'M3', value: 'M3' },
+					{ label: 'M4', value: 'M4' },
+					{ label: 'M5', value: 'M5' }
+				],
+				type: SettingsFieldType.SELECT
+			},
+			{
+				defaultValue: 'fr',
+				help: 'Spoken language for the Supertonic voice.',
+				key: SETTINGS_KEYS.TTS_LANG,
+				label: 'Supertonic language',
+				options: [
+					{ label: 'Français', value: 'fr' },
+					{ label: 'English', value: 'en' },
+					{ label: '日本語', value: 'ja' }
+				],
+				type: SettingsFieldType.SELECT
 			}
 		],
 		slug: SETTINGS_SECTION_SLUGS.VOICE,
