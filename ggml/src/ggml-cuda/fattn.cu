@@ -9,6 +9,8 @@
 #include "fattn-vec.cuh"
 #include "fattn.cuh"
 
+#include <cstdlib>
+
 template <int ncols1>
 __launch_bounds__(FATTN_KQ_STRIDE/2, 1)
 static __global__ void flash_attn_mask_to_KV_max(
@@ -944,6 +946,24 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
     // On RDNA4 and RDNA3 the tile kernel is used for q4_0 and q8_0 K/V with GQA and few Q columns, its configs were tuned on RDNA4.
     if ((GGML_CUDA_CC_IS_RDNA4(cc) || GGML_CUDA_CC_IS_RDNA3(cc)) && ggml_cuda_flash_attn_ext_tile_shall_use_quant(cc, dst)) {
         return BEST_FATTN_KERNEL_TILE;
+    }
+
+    // [experiment] NVIDIA, head size 512 (Gemma 4 global layers), quantized K/V, few Q columns (decode, MTP verify, drafter):
+    // the vec kernel does not exist for D=512 and the MMA kernel converts the whole K/V view to f16 on every call,
+    // the tile kernel reads q4_0/q8_0 blocks directly. GGML_CUDA_FA_TILE_Q512=N enables it for up to N Q columns (0 = off).
+    {
+        static const int tile_q512_max_cols = [] {
+            const char * env = getenv("GGML_CUDA_FA_TILE_Q512");
+            return env ? atoi(env) : 0;
+        }();
+        if (tile_q512_max_cols > 0 && GGML_CUDA_CC_IS_NVIDIA(cc) && K->ne[0] == 512 && V->ne[0] == 512 &&
+                ggml_is_quantized(K->type) && ggml_is_quantized(V->type) && Q->ne[1] <= tile_q512_max_cols) {
+            float logit_softcap_q512 = 0.0f;
+            memcpy(&logit_softcap_q512, (const float *) KQV->op_params + 2, sizeof(float));
+            if (logit_softcap_q512 == 0.0f && ggml_cuda_flash_attn_ext_tile_can_use_quant(cc, dst)) {
+                return BEST_FATTN_KERNEL_TILE;
+            }
+        }
     }
 
     // For small batch sizes the vector kernel may be preferable over the kernels optimized for large batch sizes:

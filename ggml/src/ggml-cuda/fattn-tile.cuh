@@ -858,7 +858,8 @@ static __global__ void flash_attn_tile(
     }
 #endif // VOLTA_MMA_AVAILABLE
 #ifdef TURING_MMA_AVAILABLE
-    if constexpr ((type_K != GGML_TYPE_F16 || type_V != GGML_TYPE_F16) && !bias_indexed) {
+    // [experiment] keep the quantized head size 512 kernels, used on NVIDIA with GGML_CUDA_FA_TILE_Q512 (see fattn.cu)
+    if constexpr ((type_K != GGML_TYPE_F16 || type_V != GGML_TYPE_F16) && !bias_indexed && DKQ != 512) {
         NO_DEVICE_CODE;
         return;
     }
