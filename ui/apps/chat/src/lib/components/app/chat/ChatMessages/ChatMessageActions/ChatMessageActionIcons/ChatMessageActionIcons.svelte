@@ -75,10 +75,10 @@
 
 <div class="relative {justify === 'start' ? 'mt-2' : ''} flex h-6 items-center justify-between">
 	<div
-		class="{actionsPosition === 'left'
-			? 'left-0'
-			: 'right-0'} flex items-center gap-2 opacity-100 transition-opacity"
-	>
+	class="{actionsPosition === 'left'
+		? 'left-0'
+		: 'right-0'} flex min-w-0 items-center gap-2 overflow-x-auto opacity-100 transition-opacity"
+>
 		{#if messageActions.siblingInfo && messageActions.siblingInfo.totalSiblings > 1}
 			<ChatMessageActionIconsBranchingControls />
 		{/if}
