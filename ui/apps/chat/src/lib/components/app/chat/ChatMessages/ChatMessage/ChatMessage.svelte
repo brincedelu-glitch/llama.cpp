@@ -293,17 +293,29 @@
 			editedContent = message.content;
 		}
 
+		// Swapping the static content for a (usually taller) textarea grows the page.
+		// use-stick-to-bottom.svelte.ts reads page growth within a short grace window
+		// after a press as the reader's own doing; past that window it reads it as new
+		// content and jumps straight to the bottom. The press that opened the "more
+		// actions" menu can be stale by the time this runs (the menu's own close
+		// animation), so a fresh one is dispatched here, right as the growth happens.
+		document.documentElement.dispatchEvent(new PointerEvent('pointerdown'));
+
 		textareaElement?.focus({ preventScroll: true });
 		editedExtras = message.extra ? [...message.extra] : [];
 		editedUploadedFiles = [];
 
 		setTimeout(() => {
-		if (textareaElement) {
-			textareaElement.focus({ preventScroll: true });
-			textareaElement.setSelectionRange(
+			if (textareaElement) {
+				textareaElement.focus({ preventScroll: true });
+				textareaElement.setSelectionRange(
 					textareaElement.value.length,
 					textareaElement.value.length
 				);
+				// Give the textarea room above the virtual keyboard instead of leaving its
+				// final position to chance: centering it keeps both the message and the
+				// keyboard's eventual footprint in view together.
+				textareaElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
 			}
 		}, 0);
 	}
