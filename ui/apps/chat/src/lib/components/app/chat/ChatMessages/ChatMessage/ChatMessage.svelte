@@ -297,9 +297,9 @@
 		editedUploadedFiles = [];
 
 		setTimeout(() => {
-			if (textareaElement) {
-				textareaElement.focus();
-				textareaElement.setSelectionRange(
+		if (textareaElement) {
+			textareaElement.focus({ preventScroll: true });
+			textareaElement.setSelectionRange(
 					textareaElement.value.length,
 					textareaElement.value.length
 				);
