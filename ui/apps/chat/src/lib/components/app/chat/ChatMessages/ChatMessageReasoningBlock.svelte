@@ -136,10 +136,10 @@
 	{title}
 >
 	<div
-		bind:this={scrollEl}
-		class={['reasoning-content', !fullHeightBlocks && 'is-clamped']}
-		onscroll={handleScrollEvent}
-	>
+	    bind:this={scrollEl}
+	    class={['reasoning-content wrap-anywhere', !fullHeightBlocks && 'is-clamped']}
+	    onscroll={handleScrollEvent}
+>
 		{#if currentConfig.renderThinkingAsMarkdown}
 			<MarkdownContent {attachments} class="text-muted-foreground" content={section.content} />
 		{:else}
