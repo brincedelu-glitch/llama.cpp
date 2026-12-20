@@ -142,9 +142,10 @@
 		get originalExtras() {
 			return message.extra || [];
 		},
-		get rawEditContent() {
+				get rawEditContent() {
 			return rawEditContent;
 		},
+		resend: message.role === MessageRole.USER ? handleResend : undefined,
 		save: handleSaveEdit,
 		saveOnly: handleSaveEditOnly,
 		setContent: (content: string) => {
