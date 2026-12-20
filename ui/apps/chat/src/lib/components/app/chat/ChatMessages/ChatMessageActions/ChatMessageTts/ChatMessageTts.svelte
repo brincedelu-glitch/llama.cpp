@@ -3,6 +3,11 @@
 	speechSynthesis voices (no setup, variable quality), or a local Supertonic TTS server
 	(`supertonic serve`), which gives a consistent voice in French, English or Japanese and
 	works the same way from a phone over Tailscale.
+
+	With Supertonic, the message is cut into sentences and read clip by clip: the first
+	sentence is synthesised and played straight away, and the next ones are fetched in the
+	background while the earlier ones are playing, so a long message starts speaking in
+	about half a second instead of waiting for the whole text.
 -->
 <script lang="ts">
 	import { ActionIcon } from '#lib/components/app/index.ts';
@@ -23,6 +28,17 @@
 	let audioEl: HTMLAudioElement | null = null;
 	let objectUrl: string | null = null;
 	let abortController: AbortController | null = null;
+	// Bumped on every reset, so a read-aloud loop still running can tell it was cancelled.
+	let playbackRun = 0;
+	// True while audioEl holds a clip that has not finished yet (false while waiting for
+	// the next one), so a resume never replays a clip that already ended.
+	let clipReady = false;
+	// Ends the wait on the clip playing now: on its end, on an error, or on a reset.
+	let finishClip: ((error?: Error) => void) | null = null;
+
+	// Longest group of sentences sent in each request: the first chunk is one sentence,
+	// then the chunks grow, so each one is ready before the one playing has ended.
+	const CHUNK_LIMITS = [0, 100, 200, 300];
 
 	let engine = $derived(String(settingsStore.config[SETTINGS_KEYS.TTS_ENGINE] ?? 'browser'));
 	let serverUrl = $derived(
@@ -39,6 +55,33 @@
 			.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
 			.replace(/[*_#>~]/g, '')
 			.trim();
+	}
+
+	// The first chunk is a single sentence, so the voice starts as soon as possible; the
+	// following sentences are grouped (see CHUNK_LIMITS) so the speech stays natural.
+	function splitIntoChunks(spoken: string): string[] {
+		const sentences = spoken
+			.split(/(?<=[.!?…:;])\s+|\n+/)
+			.map((sentence) => sentence.trim())
+			.filter((sentence) => /[\p{L}\p{N}]/u.test(sentence));
+
+		const chunks: string[] = [];
+		let current = '';
+
+		for (const sentence of sentences) {
+			const limit = CHUNK_LIMITS[Math.min(chunks.length, CHUNK_LIMITS.length - 1)];
+
+			if (current && current.length + 1 + sentence.length > limit) {
+				chunks.push(current);
+				current = sentence;
+			} else {
+				current = current ? `${current} ${sentence}` : sentence;
+			}
+		}
+
+		if (current) chunks.push(current);
+
+		return chunks;
 	}
 
 	function pickFrenchVoice(): SpeechSynthesisVoice | undefined {
@@ -73,6 +116,9 @@
 			audioEl = null;
 		}
 
+		clipReady = false;
+		finishClip?.();
+
 		if (objectUrl) {
 			URL.revokeObjectURL(objectUrl);
 			objectUrl = null;
@@ -84,6 +130,7 @@
 	// A full reset: used when loading is cancelled, playback finishes, or errors out.
 	// A mid-playback click never calls this - it pauses instead, see togglePauseResume.
 	function reset() {
+		playbackRun++;
 		abortController?.abort();
 		abortController = null;
 
@@ -123,88 +170,166 @@
 		speechSynthesis.speak(utterance);
 	}
 
+	async function fetchChunk(chunk: string, signal: AbortSignal): Promise<Blob> {
+		let response: Response;
+
+		try {
+			response = await fetch(`${serverUrl.replace(/\/$/, '')}/v1/tts`, {
+				body: JSON.stringify({ lang, response_format: 'wav', text: chunk, voice }),
+				headers: { 'content-type': 'application/json' },
+				method: 'POST',
+				signal
+			});
+		} catch (error) {
+			if ((error as Error).name === 'AbortError') throw error;
+
+			throw new Error(
+				`Could not reach the Supertonic server at ${serverUrl} (${(error as Error).message})`
+			);
+		}
+
+		if (!response.ok) {
+			let message = `Supertonic server replied with ${response.status}`;
+
+			try {
+				const body = await response.json();
+
+				if (body?.error?.message) message = `Supertonic server: ${body.error.message}`;
+			} catch {
+				// the error body was not JSON, keep the status-based message
+			}
+
+			throw new Error(message);
+		}
+
+		return response.blob();
+	}
+
+	// Puts one clip in the audio element and waits until it has finished playing.
+	function playClip(blob: Blob): Promise<void> {
+		return new Promise((resolve, reject) => {
+			if (!audioEl) {
+				resolve();
+
+				return;
+			}
+
+			if (objectUrl) URL.revokeObjectURL(objectUrl);
+			objectUrl = URL.createObjectURL(blob);
+
+			finishClip = (error?: Error) => {
+				finishClip = null;
+
+				if (error) reject(error);
+				else resolve();
+			};
+
+			audioEl.src = objectUrl;
+			clipReady = true;
+
+			// If the user paused while this clip was loading, it waits for a resume.
+			if (!isPaused) {
+				audioEl.play().catch((error: Error) => {
+					// A pause that lands right as play() starts is not a failure.
+					if (error.name !== 'AbortError') finishClip?.(error);
+				});
+			}
+		});
+	}
+
 	async function speakWithSupertonic() {
+		const chunks = splitIntoChunks(toSpokenText(text));
+
+		if (chunks.length === 0) return;
+
+		const run = ++playbackRun;
+
 		isLoading = true;
 		abortController = new AbortController();
 
-		try {
-			const response = await fetch(`${serverUrl.replace(/\/$/, '')}/v1/tts`, {
-				body: JSON.stringify({ format: 'ogg', lang, text: toSpokenText(text), voice }),
-				headers: { 'content-type': 'application/json' },
-				method: 'POST',
-				signal: abortController.signal
-			});
+		const { signal } = abortController;
 
-			if (!response.ok) {
-				let message = `Supertonic server replied with ${response.status}`;
+		// Created now, during the click, so mobile browsers let it play sound later on.
+		audioEl = new Audio();
+		audioEl.onended = () => {
+			clipReady = false;
+			finishClip?.();
+		};
+		audioEl.onerror = () => {
+			finishClip?.(new Error('Could not play the Supertonic audio'));
+		};
+		// The OS can pause/resume playback on its own (an incoming call taking audio
+		// focus, then giving it back or not) - these keep the button honest either way.
+		audioEl.onpause = () => {
+			// The end of a clip also fires a pause event: that is not the user pausing.
+			if (audioEl?.ended) return;
 
-				try {
-					const body = await response.json();
-
-					if (body?.error?.message) message = body.error.message;
-				} catch {
-					// the error body was not JSON, keep the status-based message
-				}
-
-				throw new Error(message);
-			}
-
-			const blob = await response.blob();
-
-			objectUrl = URL.createObjectURL(blob);
-			audioEl = new Audio(objectUrl);
-			audioEl.onended = () => {
-				cleanupAudio();
-				isSpeaking = false;
-				isPaused = false;
-			};
-			audioEl.onerror = () => {
-				cleanupAudio();
-				isSpeaking = false;
-				isPaused = false;
-				toast.error('Could not play the Supertonic audio');
-			};
-			// The OS can pause/resume playback on its own (an incoming call taking audio
-			// focus, then giving it back or not) - these keep the button honest either way.
-			audioEl.onpause = () => {
-				isSpeaking = false;
-				isPaused = true;
-				setMediaSessionPlaybackState('paused');
-			};
-			audioEl.onplay = () => {
-				isSpeaking = true;
-				isPaused = false;
-				setMediaSessionPlaybackState('playing');
-			};
-
-			if ('mediaSession' in navigator) {
-				navigator.mediaSession.metadata = new MediaMetadata({
-					artist: 'Gemma',
-					title: 'Lecture a voix haute'
-				});
-				navigator.mediaSession.setActionHandler('play', resumePlayback);
-				navigator.mediaSession.setActionHandler('pause', pausePlayback);
-			}
-
+			isSpeaking = false;
+			isPaused = true;
+			setMediaSessionPlaybackState('paused');
+		};
+		audioEl.onplay = () => {
 			isLoading = false;
 			isSpeaking = true;
-			await audioEl.play();
-		} catch (error) {
-			isLoading = false;
-			isSpeaking = false;
 			isPaused = false;
+			setMediaSessionPlaybackState('playing');
+		};
 
-			if ((error as Error).name !== 'AbortError') {
-				toast.error(
-					`Could not reach the Supertonic server at ${serverUrl} (${(error as Error).message})`
-				);
+		if ('mediaSession' in navigator) {
+			navigator.mediaSession.metadata = new MediaMetadata({
+				artist: 'Gemma',
+				title: 'Lecture a voix haute'
+			});
+			navigator.mediaSession.setActionHandler('play', resumePlayback);
+			navigator.mediaSession.setActionHandler('pause', pausePlayback);
+		}
+
+		// The server synthesises one request at a time anyway, so the chunks are fetched
+		// one after another, in the background, while the earlier ones are playing.
+		const clips: Promise<Blob>[] = [];
+		let previous: Promise<unknown> = Promise.resolve();
+
+		for (const chunk of chunks) {
+			const clip = previous.then(() => fetchChunk(chunk, signal));
+
+			// Errors are handled in the loop below; this only keeps the ones never
+			// reached (after a cancel or an earlier error) from being reported as unhandled.
+			clip.catch(() => undefined);
+			clips.push(clip);
+			previous = clip;
+		}
+
+		try {
+			for (const clip of clips) {
+				const blob = await clip;
+
+				if (run !== playbackRun) return;
+
+				await playClip(blob);
+
+				if (run !== playbackRun) return;
 			}
+
+			reset();
+		} catch (error) {
+			if (run !== playbackRun) return;
+
+			const aborted = (error as Error).name === 'AbortError';
+
+			reset();
+
+			if (!aborted) toast.error((error as Error).message);
 		}
 	}
 
 	function resumePlayback() {
-		if (engine === 'supertonic') void audioEl?.play();
-		else speechSynthesis.resume();
+		if (engine === 'supertonic') {
+			// Between two clips there is nothing to resume yet: the next clip starts
+			// on its own when it arrives, since isPaused is about to be false.
+			if (clipReady) void audioEl?.play();
+		} else {
+			speechSynthesis.resume();
+		}
 
 		// A fallback in case the native pause/resume event never fires on this
 		// device - the listeners below correct this if they do.
