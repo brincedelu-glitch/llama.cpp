@@ -192,7 +192,7 @@
 		setShowForkDialog: (show: boolean) => {
 			showForkDialog = show;
 		},
-		share: HUGGING_FACE_ENABLED ? handleShare : undefined,
+		share: undefined,
 		get showDeleteDialog() {
 			return showDeleteDialog;
 		},
