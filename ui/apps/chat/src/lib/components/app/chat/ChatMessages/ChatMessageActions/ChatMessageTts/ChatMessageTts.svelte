@@ -8,7 +8,7 @@
 	import { ActionIcon } from '#lib/components/app/index.ts';
 	import { SETTINGS_KEYS } from '#lib/constants/index.ts';
 	import { settingsStore } from '#lib/stores/index.ts';
-	import { Loader2, Square, Volume2 } from '@lucide/svelte';
+	import { Loader2, Pause, Play, Volume2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 
 	interface Props {
@@ -18,8 +18,8 @@
 	let { text }: Props = $props();
 
 	let isSpeaking = $state(false);
+	let isPaused = $state(false);
 	let isLoading = $state(false);
-	let utterance: SpeechSynthesisUtterance | null = null;
 	let audioEl: HTMLAudioElement | null = null;
 	let objectUrl: string | null = null;
 	let abortController: AbortController | null = null;
@@ -50,11 +50,26 @@
 		);
 	}
 
+	function clearMediaSession() {
+		if (!('mediaSession' in navigator)) return;
+
+		navigator.mediaSession.setActionHandler('play', null);
+		navigator.mediaSession.setActionHandler('pause', null);
+		navigator.mediaSession.metadata = null;
+		navigator.mediaSession.playbackState = 'none';
+	}
+
+	function setMediaSessionPlaybackState(state: MediaSessionPlaybackState) {
+		if ('mediaSession' in navigator) navigator.mediaSession.playbackState = state;
+	}
+
 	function cleanupAudio() {
 		if (audioEl) {
 			audioEl.pause();
 			audioEl.onended = null;
 			audioEl.onerror = null;
+			audioEl.onpause = null;
+			audioEl.onplay = null;
 			audioEl = null;
 		}
 
@@ -62,9 +77,13 @@
 			URL.revokeObjectURL(objectUrl);
 			objectUrl = null;
 		}
+
+		clearMediaSession();
 	}
 
-	function stop() {
+	// A full reset: used when loading is cancelled, playback finishes, or errors out.
+	// A mid-playback click never calls this - it pauses instead, see togglePauseResume.
+	function reset() {
 		abortController?.abort();
 		abortController = null;
 
@@ -73,14 +92,32 @@
 
 		isLoading = false;
 		isSpeaking = false;
+		isPaused = false;
 	}
 
 	function speakWithBrowser() {
-		utterance = new SpeechSynthesisUtterance(toSpokenText(text));
+		const utterance = new SpeechSynthesisUtterance(toSpokenText(text));
+
 		utterance.lang = 'fr-FR';
 		utterance.voice = pickFrenchVoice() ?? null;
-		utterance.onend = () => (isSpeaking = false);
-		utterance.onerror = () => (isSpeaking = false);
+		utterance.onend = () => {
+			isSpeaking = false;
+			isPaused = false;
+		};
+		utterance.onerror = () => {
+			isSpeaking = false;
+			isPaused = false;
+		};
+		// The OS can pause/resume speech on its own (an incoming call taking audio
+		// focus, then giving it back or not) - these keep the button honest either way.
+		utterance.onpause = () => {
+			isSpeaking = false;
+			isPaused = true;
+		};
+		utterance.onresume = () => {
+			isSpeaking = true;
+			isPaused = false;
+		};
 
 		isSpeaking = true;
 		speechSynthesis.speak(utterance);
@@ -92,7 +129,7 @@
 
 		try {
 			const response = await fetch(`${serverUrl.replace(/\/$/, '')}/v1/tts`, {
-				body: JSON.stringify({ lang, text: toSpokenText(text), voice }),
+				body: JSON.stringify({ format: 'ogg', lang, text: toSpokenText(text), voice }),
 				headers: { 'content-type': 'application/json' },
 				method: 'POST',
 				signal: abortController.signal
@@ -119,12 +156,35 @@
 			audioEl.onended = () => {
 				cleanupAudio();
 				isSpeaking = false;
+				isPaused = false;
 			};
 			audioEl.onerror = () => {
 				cleanupAudio();
 				isSpeaking = false;
+				isPaused = false;
 				toast.error('Could not play the Supertonic audio');
 			};
+			// The OS can pause/resume playback on its own (an incoming call taking audio
+			// focus, then giving it back or not) - these keep the button honest either way.
+			audioEl.onpause = () => {
+				isSpeaking = false;
+				isPaused = true;
+				setMediaSessionPlaybackState('paused');
+			};
+			audioEl.onplay = () => {
+				isSpeaking = true;
+				isPaused = false;
+				setMediaSessionPlaybackState('playing');
+			};
+
+			if ('mediaSession' in navigator) {
+				navigator.mediaSession.metadata = new MediaMetadata({
+					artist: 'Gemma',
+					title: 'Lecture a voix haute'
+				});
+				navigator.mediaSession.setActionHandler('play', resumePlayback);
+				navigator.mediaSession.setActionHandler('pause', pausePlayback);
+			}
 
 			isLoading = false;
 			isSpeaking = true;
@@ -132,6 +192,7 @@
 		} catch (error) {
 			isLoading = false;
 			isSpeaking = false;
+			isPaused = false;
 
 			if ((error as Error).name !== 'AbortError') {
 				toast.error(
@@ -141,9 +202,38 @@
 		}
 	}
 
+	function resumePlayback() {
+		if (engine === 'supertonic') void audioEl?.play();
+		else speechSynthesis.resume();
+
+		// A fallback in case the native pause/resume event never fires on this
+		// device - the listeners below correct this if they do.
+		isSpeaking = true;
+		isPaused = false;
+	}
+
+	function pausePlayback() {
+		if (engine === 'supertonic') audioEl?.pause();
+		else speechSynthesis.pause();
+
+		isSpeaking = false;
+		isPaused = true;
+	}
+
+	function togglePauseResume() {
+		if (isPaused) resumePlayback();
+		else pausePlayback();
+	}
+
 	function toggle() {
-		if (isSpeaking || isLoading) {
-			stop();
+		if (isLoading) {
+			reset();
+
+			return;
+		}
+
+		if (isSpeaking || isPaused) {
+			togglePauseResume();
 
 			return;
 		}
@@ -154,8 +244,8 @@
 </script>
 
 <ActionIcon
-	class="size-5 text-muted-foreground hover:text-foreground"
-	icon={isLoading ? Loader2 : isSpeaking ? Square : Volume2}
+	class="size-6 text-muted-foreground hover:text-foreground"
+	icon={isLoading ? Loader2 : isPaused ? Play : isSpeaking ? Pause : Volume2}
 	onclick={toggle}
-	tooltip={isSpeaking || isLoading ? 'Stop' : 'Read aloud'}
+	tooltip={isLoading ? 'Cancel' : isPaused ? 'Resume' : isSpeaking ? 'Pause' : 'Read aloud'}
 />
