@@ -30,8 +30,7 @@ export interface SettingsEntry {
 	/** Where the setting applies, and so where it is listed; every device when not set. */
 	platform?: SettingsPlatform;
 	type: SettingsFieldType;
-	options?: Array<{ value: string; label: string; icon: Component }>;
-	/** Options rendered for RADIO fields. Each entry maps a `value` (the radio's selected value) to the underlying config `key` whose boolean state mirrors it. */
+    options?: Array<{ value: string; label: string; icon?: Component }>;	/** Options rendered for RADIO fields. Each entry maps a `value` (the radio's selected value) to the underlying config `key` whose boolean state mirrors it. */
 	radioOptions?: Array<{ value: string; label: string; key: string; isExperimental?: boolean }>;
 	isExperimental?: boolean;
 	isPositiveInteger?: boolean;
