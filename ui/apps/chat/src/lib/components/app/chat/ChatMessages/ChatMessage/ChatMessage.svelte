@@ -307,8 +307,12 @@
 		}, 0);
 	}
 
-	function handleRegenerate(modelOverride?: string) {
+		function handleRegenerate(modelOverride?: string) {
 		chatActions.regenerateWithBranching(message, modelOverride);
+	}
+
+	    function handleResend() {
+		chatActions.editWithBranching(message, message.content.trim(), message.extra || []);
 	}
 
 	function handleRegenerateCompaction() {
