@@ -90,6 +90,15 @@
 
 			<ActionIcon {...ACTION_ICON_PROPS} icon={Edit} onclick={editCtx.startEdit} tooltip="Edit" />
 
+			{#if editCtx.resend}
+				<ActionIcon
+					{...ACTION_ICON_PROPS}
+					icon={SendHorizontal}
+					onclick={editCtx.resend}
+					tooltip="Resend"
+				/>
+			{/if}
+
 			{#if onRegenerate}
 				<ActionIcon
 					{...ACTION_ICON_PROPS}
