@@ -142,9 +142,10 @@
 		get originalExtras() {
 			return message.extra || [];
 		},
-		get rawEditContent() {
+				get rawEditContent() {
 			return rawEditContent;
 		},
+		resend: message.role === MessageRole.USER ? handleResend : undefined,
 		save: handleSaveEdit,
 		saveOnly: handleSaveEditOnly,
 		setContent: (content: string) => {
@@ -297,9 +298,9 @@
 		editedUploadedFiles = [];
 
 		setTimeout(() => {
-			if (textareaElement) {
-				textareaElement.focus();
-				textareaElement.setSelectionRange(
+		if (textareaElement) {
+			textareaElement.focus({ preventScroll: true });
+			textareaElement.setSelectionRange(
 					textareaElement.value.length,
 					textareaElement.value.length
 				);
@@ -307,8 +308,12 @@
 		}, 0);
 	}
 
-	function handleRegenerate(modelOverride?: string) {
+		function handleRegenerate(modelOverride?: string) {
 		chatActions.regenerateWithBranching(message, modelOverride);
+	}
+
+	    function handleResend() {
+		chatActions.editWithBranching(message, message.content.trim(), message.extra || []);
 	}
 
 	function handleRegenerateCompaction() {

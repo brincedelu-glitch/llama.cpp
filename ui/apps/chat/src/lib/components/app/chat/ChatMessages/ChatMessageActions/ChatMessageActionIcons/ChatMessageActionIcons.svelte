@@ -3,7 +3,7 @@
 	import { Input } from '@ggml-org/llama-ui/ui/input';
 	import { Label } from '@ggml-org/llama-ui/ui/label';
 	import { Switch } from '@ggml-org/llama-ui/ui/switch';
-	import { ArrowRight, Copy, Edit, GitBranch, RefreshCw, Trash2 } from '@lucide/svelte';
+	import { ArrowRight, Copy, Edit, GitBranch, RefreshCw, SendHorizontal, Trash2 } from '@lucide/svelte';
 	import {
 		ActionIcon,
 		ChatMessageActionIconsBranchingControls,
@@ -89,6 +89,15 @@
 			<ActionIcon {...ACTION_ICON_PROPS} icon={Copy} onclick={messageActions.copy} tooltip="Copy" />
 
 			<ActionIcon {...ACTION_ICON_PROPS} icon={Edit} onclick={editCtx.startEdit} tooltip="Edit" />
+
+			{#if editCtx.resend}
+				<ActionIcon
+					{...ACTION_ICON_PROPS}
+					icon={SendHorizontal}
+					onclick={editCtx.resend}
+					tooltip="Resend"
+				/>
+			{/if}
 
 			{#if onRegenerate}
 				<ActionIcon

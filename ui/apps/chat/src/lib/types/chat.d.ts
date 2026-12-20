@@ -373,6 +373,8 @@ export interface ChatMessageEditActions {
 	saveOnly: () => void;
 	cancel: () => void;
 	startEdit: () => void;
+	/** Re-sends the message as-is, without opening the edit form. User messages only. */
+	resend?: () => void;
 }
 
 export interface ChatMessageAssistantEditActions {
