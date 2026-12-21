@@ -4,9 +4,7 @@ import { hapticTap } from '#lib/utils/index.ts';
 interface LongPressOptions {
 	/** Read on every press, so a hold only counts while this holds. */
 	enabled: () => boolean;
-	/** Fired with the point the finger rests on, so a caller without a real pointer
-	 *  event (e.g. a menu opened by a synthetic contextmenu dispatch) can still position
-	 *  from it. */
+	/** Fired with the point the finger rests on, so a caller can anchor a menu there. */
 	onLongPress: (x: number, y: number) => void;
 	/** Overrides ROW_LONG_PRESS_MS for this press. */
 	longPressMs?: number;
@@ -40,7 +38,6 @@ export function useLongPress({
 	onSelectionFallback,
 	selectionHoldMs
 }: LongPressOptions) {
-	/** True while a finger holds the element and the hold has not fired yet. */
 	let isPressing = $state(false);
 	let press: Press | null = null;
 	let suppressClick = false;
@@ -66,8 +63,6 @@ export function useLongPress({
 
 		isPressing = false;
 		suppressClick = true;
-		// a hold lands with a tap of the haptic engine, as a native one does (Android: iOS plays
-		// its tick only inside a gesture's handler, and the hold fires from a timer)
 		hapticTap();
 		onLongPress(press.lastX, press.lastY);
 	}
@@ -114,7 +109,6 @@ export function useLongPress({
 		if (drift > ROW_LONG_PRESS_SLOP_PX) cancel();
 	}
 
-	/** Swallows the click that follows a hold. */
 	function handleClickCapture(event: MouseEvent) {
 		if (!suppressClick) return;
 
@@ -123,10 +117,6 @@ export function useLongPress({
 		event.preventDefault();
 	}
 
-	// Android raises its own context menu for a long touch, with the real touch point
-	// already on the event: preventDefault keeps the OS's own menu off, then the event
-	// keeps bubbling (never stopped here) so an enabled ContextMenu.Trigger around this
-	// element opens from it directly, positioned at the real point for free.
 	function handleContextMenu(event: MouseEvent) {
 		if (!press && !suppressClick) return;
 
@@ -134,9 +124,7 @@ export function useLongPress({
 
 		if (press) {
 			clearTimeout(press.timer);
-			isPressing = false;
-			suppressClick = true;
-			hapticTap();
+			fire();
 		}
 	}
 
