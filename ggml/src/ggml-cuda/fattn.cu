@@ -646,9 +646,65 @@ static void ggml_cuda_flash_attn_ext_mma_f16_switch_head_size(ggml_backend_cuda_
     }
 }
 
+// [experiment] NVIDIA, head size 512 (Gemma 4 global layers), q4_0 K/V, GQA ratio multiple of 8:
+// the MMA kernel reads the q4_0 blocks directly and converts them to f16 while loading its tiles, instead of converting
+// the whole K/V view to f16 first. GGML_CUDA_FA_MMA_Q512=N enables it for up to N Q columns (0 = off).
+static int ggml_cuda_fa_mma_q512_max_cols() {
+    static const int max_cols = [] {
+        const char * env = getenv("GGML_CUDA_FA_MMA_Q512");
+        return env ? atoi(env) : 0;
+    }();
+    return max_cols;
+}
+
+static int ggml_cuda_flash_attn_ext_mma_f16_get_ncols2(const int cc, const ggml_tensor * dst);
+
+static bool ggml_cuda_fa_mma_q512_native(const int cc, const ggml_tensor * dst) {
+    const ggml_tensor * Q = dst->src[0];
+    const ggml_tensor * K = dst->src[1];
+    const ggml_tensor * V = dst->src[2];
+
+    const int max_cols = ggml_cuda_fa_mma_q512_max_cols();
+    if (max_cols <= 0 || Q->ne[1] > max_cols) {
+        return false;
+    }
+    if (!GGML_CUDA_CC_IS_NVIDIA(cc) || !turing_mma_available(cc)) {
+        return false;
+    }
+    if (K->ne[0] != 512 || V->ne[0] != 512 || K->type != GGML_TYPE_Q4_0 || V->type != GGML_TYPE_Q4_0) {
+        return false;
+    }
+    if (Q->ne[2] % K->ne[2] != 0 || (Q->ne[2] / K->ne[2]) % 8 != 0) {
+        return false;
+    }
+    if (K->nb[1] % sizeof(block_q4_0) != 0 || V->nb[1] % sizeof(block_q4_0) != 0) {
+        return false;
+    }
+    return ggml_cuda_flash_attn_ext_mma_f16_get_ncols2(cc, dst) == 8;
+}
+
+static void ggml_cuda_flash_attn_ext_mma_q512_native(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+    const ggml_tensor * Q = dst->src[0];
+    constexpr ggml_type t = GGML_TYPE_Q4_0;
+    if (Q->ne[1] <= 1) {
+        ggml_cuda_flash_attn_ext_mma_f16_case<512, 512, 1, 8, t, t>(ctx, dst);
+    } else if (Q->ne[1] <= 2) {
+        ggml_cuda_flash_attn_ext_mma_f16_case<512, 512, 2, 8, t, t>(ctx, dst);
+    } else if (Q->ne[1] <= 4) {
+        ggml_cuda_flash_attn_ext_mma_f16_case<512, 512, 4, 8, t, t>(ctx, dst);
+    } else {
+        ggml_cuda_flash_attn_ext_mma_f16_case<512, 512, 8, 8, t, t>(ctx, dst);
+    }
+}
+
 static void ggml_cuda_flash_attn_ext_mma_f16(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
+
+    if (ggml_cuda_fa_mma_q512_native(ggml_cuda_info().devices[ggml_cuda_get_device()].cc, dst)) {
+        ggml_cuda_flash_attn_ext_mma_q512_native(ctx, dst);
+        return;
+    }
 
     if constexpr (GGML_CUDA_FA_F16_F16) {
         if (K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16) {
@@ -948,6 +1004,10 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
         return BEST_FATTN_KERNEL_TILE;
     }
 
+    if (ggml_cuda_fa_mma_q512_native(cc, dst)) {
+        return BEST_FATTN_KERNEL_MMA_F16;
+    }
+
     // [experiment] NVIDIA, head size 512 (Gemma 4 global layers), quantized K/V, few Q columns (decode, MTP verify, drafter):
     // the vec kernel does not exist for D=512 and the MMA kernel converts the whole K/V view to f16 on every call,
     // the tile kernel reads q4_0/q8_0 blocks directly. GGML_CUDA_FA_TILE_Q512=N enables it for up to N Q columns (0 = off).
@@ -1089,8 +1149,8 @@ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * d
             need_f16_V = need_f16_K;
             break;
         case BEST_FATTN_KERNEL_MMA_F16:
-            need_f16_K = true;
-            need_f16_V = true;
+            need_f16_K = !ggml_cuda_fa_mma_q512_native(ggml_cuda_info().devices[device].cc, dst);
+            need_f16_V = need_f16_K;
             break;
         case BEST_FATTN_KERNEL_VEC: {
             const bool f16_fallback = ggml_cuda_get_fattn_vec_case(Q->ne[0], K->type, V->type) == nullptr;
