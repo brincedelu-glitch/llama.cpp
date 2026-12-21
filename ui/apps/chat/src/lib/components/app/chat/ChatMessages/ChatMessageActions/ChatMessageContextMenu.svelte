@@ -23,15 +23,38 @@
 	const messageActions = getChatMessageActionsContext();
 	const editCtx = getChatMessageEditContext();
 
-	/** Driven by a tap on the row (desktop right-click) or by the phone's own long hold. */
 	let open = $state(false);
+	let anchorPoint = $state<{ x: number; y: number } | null>(null);
 
-	// a short hold (700ms) opens the menu on a phone; a hold still resting at 2s drops the
-	// menu for a word selection instead, so the reader can still reach selection handles
+	// a virtual point to anchor the menu to, since it's opened without a real right-click
+	let anchor = $derived(
+		anchorPoint
+			? {
+					getBoundingClientRect: () =>
+						({
+							bottom: anchorPoint!.y,
+							height: 0,
+							left: anchorPoint!.x,
+							right: anchorPoint!.x,
+							top: anchorPoint!.y,
+							width: 0,
+							x: anchorPoint!.x,
+							y: anchorPoint!.y
+						}) as DOMRect
+				}
+			: null
+	);
+
+	// a short hold (700ms) opens the menu on a phone, anchored to the touch point; a hold
+	// still resting at 2s drops the menu for a word selection instead, so the reader can
+	// still reach the phone's own selection handles for a longer hold
 	const longPress = useLongPress({
 		enabled: () => deviceStore.isMobile && !disabled,
 		longPressMs: 700,
-		onLongPress: () => (open = true),
+		onLongPress: (x, y) => {
+			anchorPoint = { x, y };
+			open = true;
+		},
 		onSelectionFallback: (x, y) => {
 			open = false;
 			selectWordAtPoint(x, y);
@@ -69,11 +92,8 @@
 		}
 	]);
 
-	// Selected text, links, media, code and fields keep the browser's menu: the
-	// right-click stops here, before the context menu trigger around it sees it.
 	function keepNativeMenu(event: MouseEvent) {
 		const selection = window.getSelection();
-		// only a selection inside this message counts, not one left elsewhere on the page
 		const hasSelection =
 			!!selection?.toString().trim() && selection.containsNode(event.currentTarget as Node, true);
 		const target = event.target instanceof Element ? event.target : null;
@@ -84,7 +104,7 @@
 	}
 </script>
 
-<ContextMenuActions {actions} {disabled} bind:open>
+<ContextMenuActions {actions} {anchor} {disabled} bind:open>
 	<div
 		class="contents"
 		oncontextmenu={longPress.handleContextMenu}
