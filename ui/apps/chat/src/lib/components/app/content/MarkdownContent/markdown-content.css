@@ -414,7 +414,20 @@ div.markdown-user-content :global(table) {
 	border: none;
 	font-size: 1em;
 }
+/* A plain "text" fence (no real language, like Gemma's own reasoning notes) is prose,
+   not code: it wraps like the message around it instead of forcing a sideways scroll. */
+.markdown-content :global(.code-block-scroll-container:has(code.language-text)),
+.markdown-content :global(.streaming-code-scroll-container:has(code.language-text)) {
+	overflow-x: hidden;
+}
 
+.markdown-content :global(.code-block-scroll-container:has(code.language-text) pre),
+.markdown-content :global(.streaming-code-scroll-container:has(code.language-text) pre),
+.markdown-content :global(.code-block-scroll-container:has(code.language-text) code),
+.markdown-content :global(.streaming-code-scroll-container:has(code.language-text) code) {
+	white-space: pre-wrap;
+	word-break: break-word;
+}
 /* Mentions and hashtags */
 .markdown-content :global(.mention) {
 	color: hsl(var(--action-primary));
