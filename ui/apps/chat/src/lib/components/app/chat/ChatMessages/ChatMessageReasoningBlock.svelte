@@ -80,18 +80,18 @@
 	}
 
 	function handleScrollEvent() {
-		if (!scrollEl) return;
+	if (!scrollEl) return;
 
-		const isScrollingUp = scrollEl.scrollTop < lastScrollTop;
+	const isScrollingUp = scrollEl.scrollTop < lastScrollTop;
 
-		if (isScrollingUp && !isAtBottom()) {
-			userScrolledUp = true;
-		} else if (isAtBottom()) {
-			userScrolledUp = false;
-		}
-
-		lastScrollTop = scrollEl.scrollTop;
+	if (isScrollingUp) {
+		userScrolledUp = true;
+	} else if (isAtBottom()) {
+		userScrolledUp = false;
 	}
+
+	lastScrollTop = scrollEl.scrollTop;
+}
 
 	$effect(() => {
 		void section.content;
