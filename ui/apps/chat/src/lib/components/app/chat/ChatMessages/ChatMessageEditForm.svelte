@@ -111,8 +111,8 @@
 		onValueChange={editCtx.setContent}
 		placeholder="Edit your message..."
 		showAddButton={editCtx.messageRole === MessageRole.USER}
-		showModelSelector={editCtx.messageRole === MessageRole.USER}
-		value={editCtx.editedContent}
+		showModelSelector={false}
+        value={editCtx.editedContent}
 	/>
 </div>
 
