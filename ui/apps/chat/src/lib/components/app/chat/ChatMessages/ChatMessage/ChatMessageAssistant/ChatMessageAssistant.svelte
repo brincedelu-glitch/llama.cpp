@@ -276,14 +276,7 @@
 					showRawOutputSwitch={currentConfig.showRawOutputSwitch}
 				>
 					{#snippet trailing()}
-						<span
-							class="text-caption text-muted-foreground mr-1 select-none"
-							title={formatLocalIso(new Date(message.timestamp))}
-						>
-							{formatRelativeTime(message.timestamp)}
-						</span>
-
-						<ChatMessageTts text={spokenText} />
+					    <ChatMessageTts text={spokenText} />
 					{/snippet}
 				</ChatMessageActionIcons>
 			</div>
