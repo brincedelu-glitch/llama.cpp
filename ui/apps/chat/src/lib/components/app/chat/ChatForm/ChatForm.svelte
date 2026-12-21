@@ -1156,7 +1156,7 @@
 
 				<!-- across from the folder: the approvals with llama-server's tools on, the model
 				     and its context; all of them fade in and out together -->
-				<div {...agentItem} class="ml-auto flex items-center gap-0.5"
+				<div {...agentItem} class="ml-auto flex items-center gap-0.5">
 
 					{#if isModelSelectorShown && !deviceStore.isMobile}
 						<!-- the reasoning effort sits in the model picker, under the models -->
