@@ -1100,8 +1100,7 @@
 		></div>
 	{/if}
 
-	<ChatFormToolsPopover bind:open={isToolsPanelOpen} anchor={cardEl} />
-
+    <ChatFormToolsPopover bind:open={isToolsPanelOpen} anchor={cardEl} {disabled} />
 	<!-- The chips sit under the card. On a new chat, where the page centres the form, they
 	     hang below it and take no room: the card stays where it is as they come and go. Writing a
 	     system message is about that message alone, so the folder, the approvals, the model and its
