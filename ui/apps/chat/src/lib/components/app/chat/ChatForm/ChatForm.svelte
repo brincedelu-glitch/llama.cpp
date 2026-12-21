@@ -13,8 +13,7 @@
 		ChatFormCurrentWorkingDirectory,
 		ChatFormInput,
 		ChatFormInputFileInputInvisible,
-		ChatFormPermissionMode,
-		ChatFormPickers,
+        ChatFormPickers,
 		ChatFormSystemMessageAttachment,
 		ChatFormSystemMessageChip,
 		ChatFormToolsPopover,
@@ -261,7 +260,6 @@
 	// + menu repeats it. A phone has no chip: a chat shows the folder in its header (see
 	// ChatScreenMobileHeader), and a new chat, which has no header yet, in the + menu
 	// the mode is for llama-server's own tools: without them, MCP servers' calls ask as in Auto
-	let showPermissionMode = $derived(conversationsStore.preferences.areServerToolsOn());
 	let showWorkingDirectoryChip = $derived(showWorkingDirectory && !deviceStore.isMobile);
 	let isWorkingDirectoryInAddMenu = $derived(
 		showWorkingDirectory && (!deviceStore.isMobile || !conversationsStore.activeConversation)
@@ -1159,10 +1157,7 @@
 
 				<!-- across from the folder: the approvals with llama-server's tools on, the model
 				     and its context; all of them fade in and out together -->
-				<div {...agentItem} class="ml-auto flex items-center gap-0.5">
-					{#if showPermissionMode}
-						<ChatFormPermissionMode {disabled} />
-					{/if}
+				<div {...agentItem} class="ml-auto flex items-center gap-0.5"
 
 					{#if isModelSelectorShown && !deviceStore.isMobile}
 						<!-- the reasoning effort sits in the model picker, under the models -->
