@@ -4,16 +4,17 @@ import { hapticTap } from '#lib/utils/index.ts';
 interface LongPressOptions {
 	/** Read on every press, so a hold only counts while this holds. */
 	enabled: () => boolean;
-	onLongPress: () => void;
+	/** Fired with the point the finger rests on, so a caller without a real pointer
+	 *  event (e.g. a menu opened by a synthetic contextmenu dispatch) can still position
+	 *  from it. */
+	onLongPress: (x: number, y: number) => void;
 	/** Overrides ROW_LONG_PRESS_MS for this press. */
 	longPressMs?: number;
 	/**
-	 * A hold still resting past this point drops onLongPress's effect for a text
-	 * selection instead — onSelectionFallback is expected to undo it (e.g. close a menu
-	 * onLongPress opened) before acting.
+	 * A hold still resting past this point fires onSelectionFallback — the caller is
+	 * expected to undo whatever onLongPress opened before acting on it.
 	 */
 	selectionHoldMs?: number;
-	/** Fired once, at selectionHoldMs, with the point the finger still rests on. */
 	onSelectionFallback?: (x: number, y: number) => void;
 }
 
@@ -30,7 +31,7 @@ interface Press {
 /**
  * Touch press-and-hold: a finger that rests on an element fires onLongPress, and the click
  * that follows the release is swallowed. A drift past the slop is a scroll and cancels it.
- * A finger still resting at selectionHoldMs fires onSelectionFallback instead/as well.
+ * A finger still resting at selectionHoldMs fires onSelectionFallback instead.
  */
 export function useLongPress({
 	enabled,
@@ -68,7 +69,7 @@ export function useLongPress({
 		// a hold lands with a tap of the haptic engine, as a native one does (Android: iOS plays
 		// its tick only inside a gesture's handler, and the hold fires from a timer)
 		hapticTap();
-		onLongPress();
+		onLongPress(press.lastX, press.lastY);
 	}
 
 	function fireSelectionFallback() {
@@ -122,15 +123,20 @@ export function useLongPress({
 		event.preventDefault();
 	}
 
-	// Android raises its own context menu for a long touch, which stands in for the hold here
+	// Android raises its own context menu for a long touch, with the real touch point
+	// already on the event: preventDefault keeps the OS's own menu off, then the event
+	// keeps bubbling (never stopped here) so an enabled ContextMenu.Trigger around this
+	// element opens from it directly, positioned at the real point for free.
 	function handleContextMenu(event: MouseEvent) {
 		if (!press && !suppressClick) return;
 
 		event.preventDefault();
 
 		if (press) {
-			clearTimers();
-			fire();
+			clearTimeout(press.timer);
+			isPressing = false;
+			suppressClick = true;
+			hapticTap();
 		}
 	}
 
