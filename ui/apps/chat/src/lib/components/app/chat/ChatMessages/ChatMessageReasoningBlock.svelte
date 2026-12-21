@@ -159,5 +159,6 @@
 		overflow-y: auto;
 		scrollbar-gutter: stable;
 		padding-right: 0.25rem;
+		overscroll-behavior: contain;
 	}
 </style>
