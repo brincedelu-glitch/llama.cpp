@@ -177,6 +177,9 @@ export {
 // Haptic utilities
 export { hapticTap } from './haptics';
 
+// Text selection utilities (long-press fallback on a message)
+export { selectWordAtPoint } from './select-word-at-point';
+
 // Precision utilities
 export { normalizeFloatingPoint } from './precision';
 

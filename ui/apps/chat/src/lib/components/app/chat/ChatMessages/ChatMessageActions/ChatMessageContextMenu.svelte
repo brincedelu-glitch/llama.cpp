@@ -1,10 +1,13 @@
 <script lang="ts">
-	import { ArrowRight, Copy, Edit, GitBranch, RefreshCw, Trash2 } from '@lucide/svelte';
+	import { ArrowRight, Copy, Edit, GitBranch, RefreshCw, SendHorizontal, Trash2 } from '@lucide/svelte';
 	import { ContextMenuActions } from '#lib/components/app/index.ts';
 	import { NATIVE_CONTEXT_MENU_SELECTOR, SHARE_ACTION } from '#lib/constants/index.ts';
 	import { getChatMessageActionsContext, getChatMessageEditContext } from '#lib/contexts/index.ts';
 	import { MessageRole } from '#lib/enums/index.ts';
+	import { useLongPress } from '#lib/hooks/use-long-press.svelte.ts';
+	import { deviceStore } from '#lib/stores/index.ts';
 	import type { MenuAction } from '#lib/types/index.ts';
+	import { selectWordAtPoint } from '#lib/utils/index.ts';
 	import type { Snippet } from 'svelte';
 
 	interface Props {
@@ -20,10 +23,27 @@
 	const messageActions = getChatMessageActionsContext();
 	const editCtx = getChatMessageEditContext();
 
+	/** Driven by a tap on the row (desktop right-click) or by the phone's own long hold. */
+	let open = $state(false);
+
+	// a short hold (700ms) opens the menu on a phone; a hold still resting at 2s drops the
+	// menu for a word selection instead, so the reader can still reach selection handles
+	const longPress = useLongPress({
+		enabled: () => deviceStore.isMobile && !disabled,
+		longPressMs: 700,
+		onLongPress: () => (open = true),
+		onSelectionFallback: (x, y) => {
+			open = false;
+			selectWordAtPoint(x, y);
+		},
+		selectionHoldMs: 2000
+	});
+
 	// the same actions as the message's action icons
 	let actions = $derived<MenuAction[]>([
 		{ icon: Copy, label: 'Copy', onclick: messageActions.copy },
 		{ icon: Edit, label: 'Edit', onclick: editCtx.startEdit },
+		...(editCtx.resend ? [{ icon: SendHorizontal, label: 'Resend', onclick: editCtx.resend }] : []),
 		...(role === MessageRole.ASSISTANT && onRegenerate
 			? [{ icon: RefreshCw, label: 'Regenerate', onclick: () => onRegenerate() }]
 			: []),
@@ -64,8 +84,17 @@
 	}
 </script>
 
-<ContextMenuActions {actions} {disabled}>
-	<div class="contents" oncontextmenucapture={keepNativeMenu}>
+<ContextMenuActions {actions} {disabled} bind:open>
+	<div
+		class="contents"
+		oncontextmenu={longPress.handleContextMenu}
+		oncontextmenucapture={keepNativeMenu}
+		onclickcapture={longPress.handleClickCapture}
+		onpointercancel={longPress.handlePointerEnd}
+		onpointerdown={longPress.handlePointerDown}
+		onpointermove={longPress.handlePointerMove}
+		onpointerup={longPress.handlePointerEnd}
+	>
 		{@render children()}
 	</div>
 </ContextMenuActions>
