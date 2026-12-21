@@ -1,17 +1,17 @@
 <script lang="ts">
 	import * as Popover from '@ggml-org/llama-ui/ui/popover';
+	import { ChatFormPermissionMode } from '#lib/components/app/index.ts';
 	import SettingsChatToolsTab from '#lib/components/app/settings/SettingsChat/SettingsChatToolsTab.svelte';
 	import { ATTACHMENT_MENU_TEXT, CHAT_FORM_PANEL_GAP_PX } from '#lib/constants/index.ts';
 
 	interface Props {
-		/** The chat form's card: the panel opens under it, as wide as it is. */
 		anchor: HTMLElement | null;
+		disabled?: boolean;
 		open: boolean;
 	}
 
-	let { anchor, open = $bindable(false) }: Props = $props();
+	let { anchor, disabled = false, open = $bindable(false) }: Props = $props();
 </script>
-
 <!-- the tools a chat may use, their approvals and what a call's line shows: opened from the +
      menu's Tools row, under the chat form and as wide as it (above it where there is no room) -->
 <Popover.Root bind:open>
@@ -27,6 +27,8 @@
 		side="bottom"
 		sideOffset={CHAT_FORM_PANEL_GAP_PX}
 	>
+		<ChatFormPermissionMode class="mb-3" {disabled} />
+
 		<SettingsChatToolsTab />
 	</Popover.Content>
 </Popover.Root>
