@@ -745,6 +745,22 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
             return get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_0);
         }
 
+        // [experiment] LLAMA_TS_SPLIT_TIED_OUTPUT=1: without an output.weight the output layer uses a copy of token_embd.weight (tied
+        // embeddings). The copy keeps that name, so it was mirrored: every device stored and computed the whole output matrix.
+        // The input embeddings are not offloaded, a token_embd.weight on the meta device is always the output layer.
+        static const bool split_tied_output = [] {
+            const char * env = getenv("LLAMA_TS_SPLIT_TIED_OUTPUT");
+            const bool enabled = env != nullptr && atoi(env) != 0;
+            if (enabled) {
+                LLAMA_LOG_INFO("%s: LLAMA_TS_SPLIT_TIED_OUTPUT: tied output layer split between the devices\n", "llama_model");
+            }
+            return enabled;
+        }();
+        if (split_tied_output && tensor_name == "token_embd.weight" &&
+                (ud->model->arch == LLM_ARCH_GEMMA4 || ud->model->arch == LLM_ARCH_GEMMA4_ASSISTANT)) {
+            return get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_1);
+        }
+
         // everything else
         return get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_MIRRORED);
     };
