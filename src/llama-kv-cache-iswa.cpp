@@ -6,6 +6,24 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdlib>
+#include <cstring>
+#include <stdexcept>
+
+// [experiment] LLAMA_KV_SWA_TYPE=q4_0|q8_0|f16: type of the K/V of the sliding window layers, instead of -ctk/-ctv.
+// The SWA cache has a constant size, so a higher precision has a fixed cost that does not grow with the context.
+static ggml_type llama_kv_swa_type(ggml_type type_default) {
+    const char * env = getenv("LLAMA_KV_SWA_TYPE");
+    if (env == nullptr || env[0] == '\0') {
+        return type_default;
+    }
+    for (const ggml_type type : { GGML_TYPE_Q4_0, GGML_TYPE_Q8_0, GGML_TYPE_F16 }) {
+        if (strcmp(env, ggml_type_name(type)) == 0) {
+            return type;
+        }
+    }
+    throw std::runtime_error(format("LLAMA_KV_SWA_TYPE: unknown type '%s', use q4_0, q8_0 or f16", env));
+}
 
 //
 // llama_kv_cache_iswa
@@ -100,7 +118,7 @@ llama_kv_cache_iswa::llama_kv_cache_iswa(
     LLAMA_LOG_INFO("%s: creating     SWA KV cache, size = %u cells\n", __func__, size_swa);
 
     kv_swa = std::make_unique<llama_kv_cache>(
-            model, no_alloc, hparams, type_k, type_v,
+            model, no_alloc, hparams, llama_kv_swa_type(type_k), llama_kv_swa_type(type_v),
             v_trans, offload, unified, size_swa, n_seq_max,
             hparams.n_swa, hparams.swa_type, mem_other_swa, filter_swa, reuse, share);
 }
