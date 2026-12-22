@@ -470,7 +470,26 @@ static results_perplexity perplexity(llama_context * ctx, const common_params & 
     auto tim1 = std::chrono::high_resolution_clock::now();
     LOG_INF("%s: tokenizing the input ..\n", __func__);
 
-    std::vector<llama_token> tokens = common_tokenize(ctx, params.prompt, true);
+    std::vector<llama_token> tokens;
+
+    // [experiment] LLAMA_PPL_TOKENS=file: read the token ids (separated by spaces) instead of tokenizing a text, so that the input can hold
+    // the special tokens of a chat template and its chunks can start exactly where a conversation starts
+    const char * path_tokens = getenv("LLAMA_PPL_TOKENS");
+    if (path_tokens != nullptr && path_tokens[0] != '\0') {
+        std::ifstream in(path_tokens);
+        const int32_t n_vocab_max = llama_vocab_n_tokens(vocab);
+        int32_t id;
+        while (in >> id) {
+            if (id < 0 || id >= n_vocab_max) {
+                LOG_ERR("%s: invalid token id %d in %s\n", __func__, id, path_tokens);
+                return {};
+            }
+            tokens.push_back(id);
+        }
+        LOG_INF("%s: read %zu tokens from %s\n", __func__, tokens.size(), path_tokens);
+    } else {
+        tokens = common_tokenize(ctx, params.prompt, true);
+    }
 
     auto tim2 = std::chrono::high_resolution_clock::now();
     LOG_INF("%s: tokenization took %g ms\n",__func__,1e-3*std::chrono::duration_cast<std::chrono::microseconds>(tim2-tim1).count());
@@ -2072,6 +2091,9 @@ int llama_perplexity(int argc, char ** argv) {
     LOG("\n");
     llama_perf_context_print(ctx);
     common_memory_breakdown_print(ctx);
+
+    // the log is written by another thread, do not lose its last lines at exit
+    common_log_flush(common_log_main());
 
     llama_backend_free();
 
