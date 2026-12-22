@@ -491,6 +491,35 @@ public:
         }
     }
 
+    // check if the 64 cells starting at i all contain seq_id at a position below p_max
+    bool seq_has_block_below(uint32_t i, llama_seq_id seq_id, llama_pos p_max) const {
+        assert(seq_id >= 0);
+        assert(seq_id < LLAMA_MAX_SEQ);
+
+        const auto & bits = seq_bits[seq_id];
+
+        if (i + 64 > pos.size() || bits.empty()) {
+            return false;
+        }
+
+        const uint32_t w = i/64;
+        const uint32_t r = i%64;
+
+        const uint64_t mask = r == 0 ? bits[w] : (bits[w] >> r) | (bits[w + 1] << (64 - r));
+        if (mask != ~0ull) {
+            return false;
+        }
+
+        const llama_pos * p = pos.data() + i;
+
+        int32_t n_above = 0;
+        for (int k = 0; k < 64; ++k) {
+            n_above += p[k] >= p_max;
+        }
+
+        return n_above == 0;
+    }
+
     // the minimum position of sequence seq_id currently present in any of the cells
     // return -1 if the sequence is not present
     llama_pos seq_pos_min(llama_seq_id seq_id) const {

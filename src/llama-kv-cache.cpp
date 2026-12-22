@@ -18,6 +18,15 @@ static bool ggml_is_power_of_2(int n) {
     return (n & (n - 1)) == 0;
 }
 
+// [experiment] LLAMA_FAST_KV=1: skip the per-cell work on the CPU that grows with the number of used cells
+static bool llama_kv_fast_enabled() {
+    static const bool enabled = [] {
+        const char * env = getenv("LLAMA_FAST_KV");
+        return env != nullptr && atoi(env) != 0;
+    }();
+    return enabled;
+}
+
 // orthonormal Walsh-Hadamard rotation matrix
 // note: res^2 == I
 static void ggml_gen_hadamard(ggml_tensor * tensor) {
@@ -1037,6 +1046,12 @@ llama_kv_cache::slot_info llama_kv_cache::find_slot(const llama_ubatch & ubatch,
 
         uint32_t head_cur = v_heads[seq_to_stream[seq_id]];
 
+        // LLAMA_FAST_KV: a cache that shares the cells of another one never moves its own head (see apply_ubatch), so it would walk over
+        // all the used cells on every batch. Start from the head of the owner of the cells.
+        if (other && llama_kv_fast_enabled()) {
+            head_cur = other->v_heads[seq_to_stream[seq_id]];
+        }
+
         // if we have enough unused cells before the current head ->
         //   better to start searching from the beginning of the cache, hoping to fill it
         if (head_cur > cells.get_used() + 2*n_tokens) {
@@ -1733,6 +1748,8 @@ static void set_input_attn_mask_impl(const args_set_input_attn_mask & args, T * 
     const T mask_keep = llama_cast<T>(0.0f);
     const T mask_drop = llama_cast<T>(-INFINITY);
 
+    const bool fast_mask = llama_kv_fast_enabled();
+
     // the min position in the batch for each sequence
     llama_pos seq_pos_min[LLAMA_MAX_SEQ];
     std::fill(seq_pos_min, seq_pos_min + LLAMA_MAX_SEQ, INT32_MAX);
@@ -1801,7 +1818,27 @@ static void set_input_attn_mask_impl(const args_set_input_attn_mask & args, T * 
                 }
             }
 
+            // LLAMA_FAST_KV: blocks of cells that all hold older tokens of the sequence are visible, no need to check them one by one
+            const bool fast = causal && !swa && !alibi && !prev && fast_mask;
+
             for (uint32_t jj = 0; jj < n_kv; ++jj) {
+                if (fast) {
+                    const llama_pos p_max = seq_pos_min[seq_id] - (llama_pos) (n_swa + 32);
+
+                    while (jj + 64 <= n_kv) {
+                        // the rows are in cell order, so the block is contiguous if its ends are
+                        const int32_t j0 = rows ? rows[jj] : (int32_t) jj;
+                        if (j0 < 0 || (rows && rows[jj + 63] != j0 + 63) || !cells.seq_has_block_below(j0, seq_id, p_max)) {
+                            break;
+                        }
+                        std::fill(data + idst + jj, data + idst + jj + 64, mask_keep);
+                        jj += 64;
+                    }
+                    if (jj >= n_kv) {
+                        break;
+                    }
+                }
+
                 // column of the mask
                 uint32_t c = jj;
 
