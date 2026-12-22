@@ -1714,6 +1714,35 @@ ggml_tensor * llama_kv_cache::build_input_v_idxs(ggml_context * ctx, const llama
     return v_idxs;
 }
 
+bool llama_kv_cache::can_skip_mask() const {
+    if (n_stream != 1 || swa_type != LLAMA_SWA_TYPE_NONE || hparams.use_alibi) {
+        return false;
+    }
+    // Gemma 4 only: the graphs of other models can use the mask in another way.
+    // The small ones (E2B, E4B) prune the mask before the layers that share the K/V of other layers.
+    return model.arch == LLM_ARCH_GEMMA4_ASSISTANT ||
+        (model.arch == LLM_ARCH_GEMMA4 && hparams.n_layer_kv_from_start == (int32_t) hparams.n_layer_all);
+}
+
+bool llama_kv_cache::is_prefix_visible(uint32_t n, const llama_ubatch & ubatch) const {
+    const llama_seq_id seq_id = ubatch.seq_id[0][0];
+
+    llama_pos pos_min = ubatch.pos[0];
+    for (uint32_t i = 1; i < ubatch.n_tokens; ++i) {
+        pos_min = std::min(pos_min, ubatch.pos[i]);
+    }
+
+    const auto & cells = v_cells[seq_to_stream[seq_id]];
+
+    for (uint32_t i = 0; i < n; i += 64) {
+        if (!cells.seq_has_block_below(i, seq_id, pos_min)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 float llama_kv_cache::get_fused_scale(int32_t il) const {
     return layers[map_layer_ids.at(il)].fused_scale;
 }
@@ -1816,6 +1845,8 @@ struct args_set_input_attn_mask {
 
     // every token of a sequence reuses the mask row of the first one (dspark draft blocks)
     bool block_uniform;
+
+    uint32_t n_skip; // cells before the first column of the mask
 };
 
 template<typename T, bool causal, bool swa, bool is_2d, bool alibi>
@@ -1917,7 +1948,7 @@ static void set_input_attn_mask_impl(const args_set_input_attn_mask & args, T * 
 
                     while (jj + 64 <= n_kv) {
                         // the rows are in cell order, so the block is contiguous if its ends are
-                        const int32_t j0 = rows ? rows[jj] : (int32_t) jj;
+                        const int32_t j0 = rows ? rows[jj] : (int32_t) (jj + args.n_skip);
                         if (j0 < 0 || (rows && rows[jj + 63] != j0 + 63) || !cells.seq_has_block_below(j0, seq_id, p_max)) {
                             break;
                         }
@@ -1944,7 +1975,7 @@ static void set_input_attn_mask_impl(const args_set_input_attn_mask & args, T * 
                 }
 
                 // cell of the column, negative for padding
-                const int32_t j = rows ? rows[c] : (int32_t) c;
+                const int32_t j = rows ? rows[c] : (int32_t) (c + args.n_skip);
 
                 if (j < 0 || cells.is_empty(j)) {
                     goto skip;
@@ -2105,6 +2136,7 @@ void llama_kv_cache::set_input_attn_mask(const llm_attn_mask & attn_mask, const 
             /*.n_tps            =*/ n_tps,
             /*.rows             =*/ rows,
             /*.block_uniform    =*/ attn_mask.block_uniform,
+            /*.n_skip           =*/ attn_mask.n_skip,
         };
 
         if (dst->type == GGML_TYPE_F16) {
@@ -3380,6 +3412,31 @@ ggml_tensor * llama_kv_cache_context::build_input_k_idxs(ggml_context * ctx, con
 
 ggml_tensor * llama_kv_cache_context::build_input_v_idxs(ggml_context * ctx, const llama_ubatch & ubatch) const {
     return kv->build_input_v_idxs(ctx, ubatch);
+}
+
+uint32_t llama_kv_cache_context::get_n_mask_skip(const llama_ubatch & ubatch, const llama_cparams & cparams) const {
+    static const bool enabled = [] {
+        const char * env = getenv("LLAMA_MASK_TAIL");
+        return env != nullptr && atoi(env) != 0;
+    }();
+
+    if (!enabled || !kv->can_skip_mask() || !cparams.flash_attn || ubatch.n_seqs_unq != 1 || ubatch.is_pos_2d()) {
+        return 0;
+    }
+
+    // the cells of the ubatch and the padding of n_kv, plus 256 visible columns that the kernels read for the skipped cells
+    const uint32_t n_tail = GGML_PAD(ubatch.n_tokens + 255, 256) + 256;
+    if (n_kv % 256 != 0 || (uint32_t) n_kv <= n_tail) {
+        return 0;
+    }
+    const uint32_t n_skip = (uint32_t) n_kv - n_tail;
+
+    // worst case for graph reservation: there are no cells yet
+    if (ubatches.empty()) {
+        return n_skip;
+    }
+
+    return kv->is_prefix_visible(n_skip + 256, ubatch) ? n_skip : 0;
 }
 
 float llama_kv_cache_context::get_fused_scale(int32_t il) const {

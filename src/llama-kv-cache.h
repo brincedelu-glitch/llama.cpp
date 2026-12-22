@@ -239,6 +239,12 @@ public:
     ggml_tensor * build_input_k_idxs(ggml_context * ctx, const llama_ubatch & ubatch) const;
     ggml_tensor * build_input_v_idxs(ggml_context * ctx, const llama_ubatch & ubatch) const;
 
+    // the KQ mask of this cache can be used without its first columns
+    bool can_skip_mask() const;
+
+    // true if the first n cells all hold tokens of the only sequence of the ubatch, older than its tokens
+    bool is_prefix_visible(uint32_t n, const llama_ubatch & ubatch) const;
+
     // 0 if K and V are stored separately
     float get_fused_scale(int32_t il) const;
 
@@ -463,6 +469,9 @@ public:
     //   helps understand the implementation logic of cpy_k and cpy_v
     ggml_tensor * build_input_k_idxs(ggml_context * ctx, const llama_ubatch & ubatch) const;
     ggml_tensor * build_input_v_idxs(ggml_context * ctx, const llama_ubatch & ubatch) const;
+
+    // [experiment] LLAMA_MASK_TAIL=1: number of cells at the start of the cache that do not need a column in the KQ mask
+    uint32_t get_n_mask_skip(const llama_ubatch & ubatch, const llama_cparams & cparams) const;
 
     float get_fused_scale(int32_t il) const;
 

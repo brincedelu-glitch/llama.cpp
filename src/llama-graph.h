@@ -396,6 +396,9 @@ struct llm_attn_mask {
     ggml_tensor * rows = nullptr; // I32 [n_kv_rows, n_slices]
     uint32_t      n_kv = 0;
 
+    // [experiment] LLAMA_MASK_TAIL: number of columns that raw does not have, their cells are visible for the whole ubatch
+    uint32_t      n_skip = 0;
+
     // fill every token of a sequence with the mask row of its first token (dspark draft blocks)
     bool block_uniform = false;
 };

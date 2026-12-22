@@ -980,6 +980,12 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
         return BEST_FATTN_KERNEL_TILE;
     }
 
+    // only the MMA kernel reads a mask without its first columns
+    if (ggml_get_op_params_i32(KQV, 5) > 0) {
+        return GGML_CUDA_CC_IS_NVIDIA(cc) && turing_mma_available(cc) && Q->ne[0] != 40 && Q->ne[0] != 72 ?
+            BEST_FATTN_KERNEL_MMA_F16 : BEST_FATTN_KERNEL_NONE;
+    }
+
     if (mask && mask->ne[2] != 1) {
         // the kv_rows mask is compacted per sequence, it has no head dimension
         if (kv_rows) {

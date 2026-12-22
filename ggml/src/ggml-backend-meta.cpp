@@ -1262,14 +1262,54 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         return split_state;
     };
 
-    const std::pair key = std::make_pair(tensor, assume_sync);
-    auto it = buf_ctx->split_state_cache.find(key);
-    if (it != buf_ctx->split_state_cache.end() && memcmp(it->second.second, (const char *) tensor, sizeof(it->second.second)) != 0) {
-        buf_ctx->split_state_cache.clear();
-        it = buf_ctx->split_state_cache.end();
-    }
+    // every buffer has its own cache, a stale entry invalidates all of it
+    auto is_cached = [](const ggml_tensor * t, bool sync) {
+        if (!ggml_backend_buffer_is_meta(t->buffer)) {
+            return true; // no cache, nothing to calculate first
+        }
+        auto & cache = ((ggml_backend_meta_buffer_context *) t->buffer->context)->split_state_cache;
+        const auto it = cache.find(std::make_pair(t, sync));
+        if (it == cache.end()) {
+            return false;
+        }
+        if (memcmp(it->second.second, (const char *) t, sizeof(it->second.second)) != 0) {
+            cache.clear();
+            return false;
+        }
+        return true;
+    };
 
-    if (it == buf_ctx->split_state_cache.end()) {
+    const std::pair key = std::make_pair(tensor, assume_sync);
+
+    if (!is_cached(tensor, assume_sync)) {
+        // The first stale tensor of a graph can be far from its start, then the state of everything before it is missing.
+        // Calculate the sources first with an explicit stack, the recursion could overflow the call stack (1 MB on Windows).
+        std::vector<const ggml_tensor *> todo;
+        auto push_missing_srcs = [&](const ggml_tensor * t) {
+            if (ggml_nelements(t) == 0 ||
+                    (ggml_backend_buffer_get_usage(t->buffer) != GGML_BACKEND_BUFFER_USAGE_COMPUTE && t->view_src == nullptr)) {
+                return false; // does not depend on the sources
+            }
+            const size_t n_todo = todo.size();
+            for (size_t i = 0; i < GGML_MAX_SRC; i++) {
+                if (t->src[i] != nullptr && t->src[i] != t && !is_cached(t->src[i], true)) {
+                    todo.push_back(t->src[i]);
+                }
+            }
+            return todo.size() > n_todo;
+        };
+        while (push_missing_srcs(tensor)) {
+            while (!todo.empty()) {
+                const ggml_tensor * t = todo.back();
+                if (is_cached(t, true)) {
+                    todo.pop_back();
+                } else if (!push_missing_srcs(t)) {
+                    ggml_backend_meta_get_split_state(stc, t, /*assume_sync =*/ true);
+                    todo.pop_back();
+                }
+            }
+        }
+
         buf_ctx->split_state_cache[key].first = calculate_split_state();
         memcpy(buf_ctx->split_state_cache[key].second, tensor, sizeof(buf_ctx->split_state_cache[key].second));
         if (buf_ctx->debug > 0) {

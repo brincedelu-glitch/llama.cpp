@@ -2330,6 +2330,12 @@ extern "C" {
             struct ggml_tensor * a,
             int32_t              n_kv_max);
 
+    // [experiment] The mask only holds the last mask->ne[0] columns, the first mask_offs = n_kv - mask->ne[0] ones are not masked.
+    // The first 256 columns of the mask must not be masked either, and mask_offs must be a multiple of 256.
+    GGML_API void ggml_flash_attn_ext_set_mask_offs(
+            struct ggml_tensor * a,
+            int32_t              mask_offs);
+
     GGML_API void ggml_flash_attn_ext_set_sinks(
             struct ggml_tensor * a,
             struct ggml_tensor * sinks);

@@ -87,6 +87,13 @@ static bool can_reuse_attn_mask(
     }
 
     if (!use_rows) {
+        const uint32_t n_skip = mctx->get_n_mask_skip(ubatch, cparams);
+        if (n_skip != attn_mask.n_skip) {
+            return false;
+        }
+        if (n_skip > 0) {
+            return attn_mask.raw->ne[0] == (int64_t) mctx->get_n_kv() - n_skip && attn_mask.raw->ne[1] == n_tokens;
+        }
         return can_reuse_kq_mask(attn_mask.raw, mctx, ubatch, cparams);
     }
 
@@ -115,7 +122,14 @@ static llm_attn_mask build_attn_inp_attn_mask(
 
     if (n_kv_rows == 0) {
         attn_mask.rows = nullptr;
-        attn_mask.raw = build_attn_inp_kq_mask(ctx, mctx, ubatch, cparams);
+        attn_mask.n_skip = mctx->get_n_mask_skip(ubatch, cparams);
+        if (attn_mask.n_skip > 0) {
+            attn_mask.raw = ggml_new_tensor_4d(ctx, GGML_TYPE_F16, attn_mask.n_kv - attn_mask.n_skip, ubatch.n_tokens, 1, 1);
+            ggml_set_input(attn_mask.raw);
+            ggml_set_name(attn_mask.raw, "attn_inp_kq_mask");
+        } else {
+            attn_mask.raw = build_attn_inp_kq_mask(ctx, mctx, ubatch, cparams);
+        }
     } else {
         const uint32_t n_slices = llama_kv_cache::get_n_kv_slices(ubatch);
 
@@ -3313,6 +3327,10 @@ ggml_tensor * llm_graph_context::build_attn_mha(
         ggml_flash_attn_ext_set_sinks(cur, sinks);
         GGML_ASSERT(n_kv_max >= 0 && n_kv_max <= INT32_MAX);
         ggml_flash_attn_ext_set_n_kv_max(cur, static_cast<int32_t>(n_kv_max));
+        if (!kv_rows && kq_mask && kq_mask->ne[0] < k->ne[1]) {
+            // LLAMA_MASK_TAIL: the mask only has the last columns
+            ggml_flash_attn_ext_set_mask_offs(cur, static_cast<int32_t>(k->ne[1] - kq_mask->ne[0]));
+        }
         ggml_prec_set_acc(cur, GGML_PREC_F32);
 
         if (v_mla) {
