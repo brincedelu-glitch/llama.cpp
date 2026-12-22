@@ -500,11 +500,86 @@ struct flash_attn_load_tile_dequant {
     }
 };
 
+// q4_0 -> half2 for the swizzled tiles of the MMA kernel (GGML_CUDA_FA_MMA_Q512): one thread converts a whole block of 32 values.
+// The block is read once (scale + 16 bytes of quants, 2-byte aligned) instead of once per 8 values, consecutive threads read
+// consecutive blocks of a row. j_0 must be a multiple of QK4_0.
+template <int warp_size, int nwarps, int I, int J, int stride_tile, bool oob_check, bool KV_indirection>
+struct flash_attn_load_tile_q4_0_block {
+    static __device__ __forceinline__ void load(
+            const block_q4_0 * const __restrict__ KV, half2 * const __restrict__ tile_KV, const int D2, const int stride_KV,
+            const int k_VKQ_0, const int i_sup, const int32_t * const __restrict__ indices, const int j_0 = 0) {
+        constexpr int cpy_ne    = 4;           // half2 per 16 byte chunk
+        constexpr int nchunks   = QK4_0 / 8;   // 16 byte chunks per block
+        constexpr int bpr_max   = J / QK4_0;   // blocks per row
+        constexpr int nthreads  = nwarps*warp_size;
+        static_assert(J % QK4_0 == 0, "bad J");
+
+        const int bpr = 2*D2 / QK4_0;
+        const int ib0 = j_0 / QK4_0;
+        const int tid = threadIdx.y*warp_size + threadIdx.x;
+        GGML_UNUSED(indices);
+
+#pragma unroll
+        for (int t0 = 0; t0 < I*bpr_max; t0 += nthreads) {
+            const int t = t0 + tid;
+            if (t0 + nthreads > I*bpr_max && t >= I*bpr_max) {
+                break;
+            }
+            const int i = t / bpr_max;
+            const int b = t % bpr_max;
+            if (b >= bpr) {
+                continue;
+            }
+
+            int64_t i_KV = k_VKQ_0 + i;
+            if constexpr (KV_indirection) {
+                if ((!oob_check || i < i_sup) && indices) {
+                    i_KV = max(indices[k_VKQ_0 + i], 0);
+                }
+            }
+
+            int q[4] = {0, 0, 0, 0};
+            half2 d2 = make_half2(0.0f, 0.0f);
+            if (!oob_check || i < i_sup) {
+                const block_q4_0 * x = KV + i_KV*stride_KV + ib0 + b;
+                ggml_cuda_memcpy_1<16, 2>(q, x->qs);
+                d2 = __half2half2(x->d);
+            }
+
+#pragma unroll
+            for (int c = 0; c < nchunks; ++c) {
+                // chunk 0/1: low nibbles of bytes 0-7/8-15, chunk 2/3: high nibbles of bytes 0-7/8-15
+                const int shift = 4*(c / 2);
+                __align__(16) half2 tmp[cpy_ne];
+#pragma unroll
+                for (int w = 0; w < 2; ++w) {
+                    int v = (q[2*(c % 2) + w] >> shift) & 0x0F0F0F0F;
+                    v = __vsub4(v, 0x08080808);
+                    const int8_t * v8 = (const int8_t *) &v;
+                    tmp[2*w + 0] = d2 * make_half2(v8[0], v8[1]);
+                    tmp[2*w + 1] = d2 * make_half2(v8[2], v8[3]);
+                }
+                const int k = b*nchunks + c;
+                half2 * dst = ggml_cuda_mma::swizzle<stride_tile>(tile_KV, i*stride_tile + k*cpy_ne, i);
+                ggml_cuda_memcpy_1<16>(dst, tmp);
+            }
+        }
+    }
+};
+
 // half2 tiles (tile kernel and, with GGML_CUDA_FA_MMA_Q512, the MMA kernel): the quantized data is always loaded synchronously,
 // use_cp_async is ignored, the MMA kernel waits for the cp.async copies of the mask only.
-template <int warp_size, int nwarps, int I, int J, int stride_tile, bool use_cp_async, bool oob_check, bool KV_indirection, bool use_swizzle>
-struct flash_attn_load_tile_impl<warp_size, nwarps, I, J, stride_tile, use_cp_async, oob_check, false, KV_indirection, use_swizzle, block_q4_0, half2> :
-    flash_attn_load_tile_dequant<warp_size, nwarps, I, J, stride_tile, oob_check, KV_indirection, block_q4_0, half2, 4, dequantize_V_q4_0<half, 4>, use_swizzle> {};
+template <int warp_size, int nwarps, int I, int J, int stride_tile, bool use_cp_async, bool oob_check, bool KV_indirection>
+struct flash_attn_load_tile_impl<warp_size, nwarps, I, J, stride_tile, use_cp_async, oob_check, false, KV_indirection, false, block_q4_0, half2> :
+    flash_attn_load_tile_dequant<warp_size, nwarps, I, J, stride_tile, oob_check, KV_indirection, block_q4_0, half2, 4, dequantize_V_q4_0<half, 4>, false> {};
+
+// The block loader is faster for the smallest MMA configuration (128 threads: single token decode, drafter steps),
+// for the larger ones (MTP verification, prompt processing) the per-chunk loader is faster.
+template <int warp_size, int nwarps, int I, int J, int stride_tile, bool use_cp_async, bool oob_check, bool KV_indirection>
+struct flash_attn_load_tile_impl<warp_size, nwarps, I, J, stride_tile, use_cp_async, oob_check, false, KV_indirection, true, block_q4_0, half2> :
+    std::conditional_t<nwarps*warp_size == 128,
+        flash_attn_load_tile_q4_0_block<warp_size, nwarps, I, J, stride_tile, oob_check, KV_indirection>,
+        flash_attn_load_tile_dequant<warp_size, nwarps, I, J, stride_tile, oob_check, KV_indirection, block_q4_0, half2, 4, dequantize_V_q4_0<half, 4>, true>> {};
 
 template <int warp_size, int nwarps, int I, int J, int stride_tile, bool use_cp_async, bool oob_check, bool KV_indirection, bool use_swizzle>
 struct flash_attn_load_tile_impl<warp_size, nwarps, I, J, stride_tile, use_cp_async, oob_check, false, KV_indirection, use_swizzle, block_q8_0, half2> :
