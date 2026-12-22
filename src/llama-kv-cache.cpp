@@ -331,7 +331,7 @@ llama_kv_cache::llama_kv_cache(
         const bool attn_rot_v =
             !attn_rot_disable &&
             n_embd_head_v_all > 0 &&
-            ggml_is_quantized(type_v) &&
+            (ggml_is_quantized(type_v) || getenv("LLAMA_KV_FUSE_SIM_ROT") != nullptr) && // [experiment] see gemma4.cpp
             hparams.n_embd_head_v() % 64 == 0;
 
         if (attn_rot_k) {

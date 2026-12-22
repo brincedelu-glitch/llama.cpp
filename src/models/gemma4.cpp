@@ -1,6 +1,10 @@
 #include "models.h"
 #include "llama-impl.h"
 
+#include <cstdlib>
+#include <cstring>
+#include <stdexcept>
+
 void llama_model_gemma4::load_arch_hparams(llama_model_loader & ml) {
     hparams.swa_type = LLAMA_SWA_TYPE_STANDARD;
     ml.get_arr(LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN, hparams.is_swa_impl);
@@ -156,6 +160,64 @@ std::unique_ptr<llm_graph_context> llama_model_gemma4::build_arch_graph(const ll
 static ggml_tensor * gemma4_view_2d_slice(ggml_context * ctx0, ggml_tensor * x, int idx) {
     GGML_ASSERT(idx < (int) x->ne[2]);
     return ggml_view_2d(ctx0, x, x->ne[0], x->ne[1], x->nb[1], idx * x->nb[2]);
+}
+
+// [experiment] LLAMA_KV_FUSE_SIM=q8_0|q4_0: simulate a KV cache that only stores V for the global layers, K = k_norm * V then RoPE.
+// V goes through the given type and back before both uses, so with an f16 cache the loss is the one of the fused cache.
+// With LLAMA_KV_FUSE_SIM_SPLIT=1, K goes through the type on its own (reference: same type, not fused).
+static ggml_type gemma4_kv_fuse_sim_type() {
+    static const ggml_type type = [] {
+        const char * env = getenv("LLAMA_KV_FUSE_SIM");
+        if (env == nullptr || env[0] == '\0') {
+            return GGML_TYPE_COUNT;
+        }
+        for (const ggml_type t : { GGML_TYPE_Q4_0, GGML_TYPE_Q5_0, GGML_TYPE_Q8_0, GGML_TYPE_F16 }) {
+            if (strcmp(env, ggml_type_name(t)) == 0) {
+                LLAMA_LOG_WARN("gemma4: simulating a fused KV cache in %s\n", env);
+                return t;
+            }
+        }
+        throw std::runtime_error("LLAMA_KV_FUSE_SIM: use q4_0, q5_0, q8_0 or f16");
+    }();
+    return type;
+}
+
+static bool gemma4_kv_fuse_sim_split() {
+    static const bool split = [] {
+        const char * env = getenv("LLAMA_KV_FUSE_SIM_SPLIT");
+        return env != nullptr && atoi(env) != 0;
+    }();
+    return split;
+}
+
+// LLAMA_KV_FUSE_SIM_ROT: use the Hadamard rotation (blocks of 64) as a quantized cache does. RoPE only turns the pairs (i, i + 256) with
+// i < 64, that is the blocks 0 and 4 out of 8, and K = c*V in the other ones.
+//   1: 8 rotated blocks of V + the 2 blocks of K that depend on the position (640 values per head)
+//   2: 6 rotated blocks of V, the 2 other ones without Hadamard so that RoPE can be applied when reading (512 values per head)
+static int gemma4_kv_fuse_sim_rot() {
+    static const int mode = [] {
+        const char * env = getenv("LLAMA_KV_FUSE_SIM_ROT");
+        return env != nullptr ? atoi(env) : 0;
+    }();
+    return mode;
+}
+
+// blocks 0 and 4 of a, the other ones of b
+static ggml_tensor * gemma4_kv_merge_rope_blocks(ggml_context * ctx0, ggml_tensor * a, ggml_tensor * b) {
+    const int64_t half = a->ne[0]/2;
+    // own the data: with several devices, an offset in a view of a reshaped tensor would be scaled as if it was along the split axis
+    a = ggml_cont(ctx0, a);
+    b = ggml_cont(ctx0, b);
+    const auto part = [&](ggml_tensor * t, int64_t i0, int64_t n) {
+        return ggml_cont(ctx0, ggml_view_3d(ctx0, t, n, t->ne[1], t->ne[2], t->nb[1], t->nb[2], i0*t->nb[0]));
+    };
+    ggml_tensor * res = ggml_concat(ctx0, part(a, 0, 64), part(b, 64, half - 64), 0);
+    res = ggml_concat(ctx0, res, part(a, half, 64), 0);
+    return ggml_concat(ctx0, res, part(b, half + 64, half - 64), 0);
+}
+
+static ggml_tensor * gemma4_kv_round_trip(ggml_context * ctx0, ggml_tensor * x, ggml_type type) {
+    return ggml_cast(ctx0, ggml_cast(ctx0, x, type), GGML_TYPE_F32);
 }
 
 class llm_graph_input_gemma4_prune : public llm_graph_input_i {
@@ -336,7 +398,53 @@ llama_model_gemma4::graph::graph(const llm_graph_params & params) :
             cb(Kcur, "Kcur_normed", il);
             cb(Vcur, "Vcur_normed", il);
 
-            Kcur = build_rope(Kcur, inp_pos, il);
+            const ggml_type fuse_type = hparams.is_swa(il) ? GGML_TYPE_COUNT : gemma4_kv_fuse_sim_type();
+
+            if (fuse_type != GGML_TYPE_COUNT) {
+                if (qkv_fused || model.layers[il].wv) {
+                    static bool warned = false;
+                    if (!warned) {
+                        LLAMA_LOG_WARN("gemma4: layer %d has its own V projection, the fused KV cache is not exact\n", il);
+                        warned = true;
+                    }
+                }
+                const int     fuse_rot = gemma4_kv_fuse_sim_rot();
+                ggml_tensor * rot      = inp_attn->self_v_rot[il];
+
+                if (fuse_rot != 0) {
+                    GGML_ASSERT(n_embd_head == 512 && "LLAMA_KV_FUSE_SIM_ROT needs heads of 512 values");
+                    GGML_ASSERT(rot != nullptr && rot->ne[0] == 64);
+
+                    const auto round_trip_rot = [&](ggml_tensor * x) {
+                        x = llama_mul_mat_hadamard(ctx0, x, rot);
+                        x = gemma4_kv_round_trip(ctx0, x, fuse_type);
+                        return llama_mul_mat_hadamard(ctx0, x, rot);
+                    };
+
+                    ggml_tensor * Vrot = round_trip_rot(Vcur);
+                    if (fuse_rot == 1) {
+                        ggml_tensor * Krot = round_trip_rot(build_rope(Vcur, inp_pos, il));
+                        Kcur = ggml_mul(ctx0, gemma4_kv_merge_rope_blocks(ctx0, Krot, Vrot), model.layers[il].attn_k_norm);
+                        Vcur = Vrot;
+                    } else {
+                        Vcur = gemma4_kv_merge_rope_blocks(ctx0, gemma4_kv_round_trip(ctx0, Vcur, fuse_type), Vrot);
+                        Kcur = ggml_mul(ctx0, Vcur, model.layers[il].attn_k_norm);
+                    }
+                } else {
+                    Vcur = gemma4_kv_round_trip(ctx0, Vcur, fuse_type);
+                }
+                if (fuse_rot == 0 && !gemma4_kv_fuse_sim_split()) {
+                    Kcur = ggml_mul(ctx0, Vcur, model.layers[il].attn_k_norm);
+                }
+            }
+
+            if (fuse_type == GGML_TYPE_COUNT || gemma4_kv_fuse_sim_rot() != 1) {
+                Kcur = build_rope(Kcur, inp_pos, il);
+            }
+
+            if (fuse_type != GGML_TYPE_COUNT && gemma4_kv_fuse_sim_rot() == 0 && gemma4_kv_fuse_sim_split()) {
+                Kcur = gemma4_kv_round_trip(ctx0, Kcur, fuse_type);
+            }
 
             cb(Kcur, "Kcur_pos", il);
 
