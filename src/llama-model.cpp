@@ -1049,6 +1049,11 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
                 std::regex_match(tensor_name, pattern_kv_bias) ||
                 std::regex_match(tensor_name, pattern_kv_cache)) {
                 GGML_ASSERT(segments.size() == 1);
+                if (std::regex_match(tensor_name, pattern_kv_cache) && ud->model->arch == LLM_ARCH_GEMMA4 &&
+                        tensor->ne[0] == hparams.n_embd_k_gqa(il)/4*5) {
+                    // [experiment] LLAMA_KV_FUSE: K and V in one row of 640 values per head, instead of 512
+                    return {granularity_kv/4*5};
+                }
                 const bool is_v = tensor_name.find("attn_v") != std::string::npos || tensor_name.find("cache_v") != std::string::npos;
                 return {is_v ? granularity_v : granularity_kv};
             }

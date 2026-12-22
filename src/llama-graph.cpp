@@ -891,7 +891,7 @@ void llm_graph_input_attn_kv_iswa::set_input(const llama_ubatch * ubatch) {
     // base tensors may not be allocated if there are no non-SWA attention layers
     if (self_k_idxs && self_k_idxs->buffer) {
         mctx->get_base()->set_input_k_idxs(self_k_idxs, ubatch);
-        if (self_v_idxs) {
+        if (self_v_idxs && self_v_idxs->buffer) { // not used if all the K and V are fused (LLAMA_KV_FUSE)
             mctx->get_base()->set_input_v_idxs(self_v_idxs, ubatch);
         }
     }
@@ -3828,6 +3828,16 @@ ggml_tensor * llm_graph_context::build_attn(
     return cur;
 }
 
+// [experiment] LLAMA_KV_FUSE: concat of parts {offset, size} of the values of each head, x: [n_embd_head, n_head, n_tokens]
+static ggml_tensor * build_head_parts(ggml_context * ctx0, ggml_tensor * x, const std::vector<std::pair<int64_t, int64_t>> & parts) {
+    ggml_tensor * res = nullptr;
+    for (const auto & [offs, n] : parts) {
+        ggml_tensor * part = ggml_view_3d(ctx0, x, n, x->ne[1], x->ne[2], x->nb[1], x->nb[2], offs*x->nb[0]);
+        res = res ? ggml_concat(ctx0, res, part, 0) : part;
+    }
+    return res;
+}
+
 // the iswa build_attn with the KQ mask and kv_rows given by the caller, which has to keep them in sync
 static ggml_tensor * build_attn_iswa_impl(
         const llm_graph_context & gctx,
@@ -3856,13 +3866,33 @@ static ggml_tensor * build_attn_iswa_impl(
     auto * k_rot = is_swa ? inp->self_k_rot_swa[il] : inp->self_k_rot[il];
     auto * v_rot = is_swa ? inp->self_v_rot_swa[il] : inp->self_v_rot[il];
 
-    if (k_rot) {
+    const float fused_scale = is_swa ? inp->mctx->get_swa()->get_fused_scale(il) : inp->mctx->get_base()->get_fused_scale(il);
+
+    if (fused_scale != 0.0f) {
+        // the values that RoPE turns are [0, 64) and [256, 320): K = [turned | others] and V = [others | turned] overlap in the others
+        GGML_ASSERT(q_cur->ne[0] == 512 && k_rot == nullptr && !cparams.training);
+
+        q_cur = build_head_parts(ctx0, q_cur, {{0, 64}, {256, 64}, {64, 192}, {320, 192}});
+        if (v_rot) {
+            q_cur = llama_mul_mat_hadamard(ctx0, q_cur, v_rot);
+        }
+        if (k_cur) {
+            ggml_tensor * row = ggml_scale(ctx0, build_head_parts(ctx0, k_cur, {{0, 64}, {256, 64}}), 1.0f/fused_scale);
+            row = ggml_concat(ctx0, row, build_head_parts(ctx0, v_cur, {{64, 192}, {320, 192}, {0, 64}, {256, 64}}), 0);
+            if (v_rot) {
+                row = llama_mul_mat_hadamard(ctx0, row, v_rot);
+            }
+            k_cur = row;
+            v_cur = nullptr;
+        }
+        kq_scale *= fused_scale;
+    } else if (k_rot) {
         q_cur = llama_mul_mat_hadamard(ctx0, q_cur, k_rot);
         if (k_cur) {
             k_cur = llama_mul_mat_hadamard(ctx0, k_cur, k_rot);
         }
     }
-    if (v_rot) {
+    if (v_rot && fused_scale == 0.0f) {
         if (v_cur) {
             v_cur = llama_mul_mat_hadamard(ctx0, v_cur, v_rot);
         }
@@ -3913,6 +3943,13 @@ static ggml_tensor * build_attn_iswa_impl(
     ggml_tensor * cur = gctx.build_attn_mha(q, k, v, kq_mask, kv_rows, bias, bias_idxs, sinks, v_mla, 0, kq_scale, il,
             mctx_cur->get_k_scale(il), mctx_cur->get_v_scale(il));
     gctx.cb(cur, "kqv_out", il);
+
+    if (fused_scale != 0.0f) {
+        const int64_t n_head = cur->ne[0]/512;
+        cur = ggml_reshape_3d(ctx0, cur, 512, n_head, cur->ne[1]);
+        cur = build_head_parts(ctx0, cur, {{384, 64}, {0, 192}, {448, 64}, {192, 192}});
+        cur = ggml_reshape_2d(ctx0, cur, 512*n_head, cur->ne[2]);
+    }
 
     if (v_rot) {
         cur = llama_mul_mat_hadamard(ctx0, cur, v_rot);

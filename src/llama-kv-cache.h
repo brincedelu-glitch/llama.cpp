@@ -239,6 +239,9 @@ public:
     ggml_tensor * build_input_k_idxs(ggml_context * ctx, const llama_ubatch & ubatch) const;
     ggml_tensor * build_input_v_idxs(ggml_context * ctx, const llama_ubatch & ubatch) const;
 
+    // 0 if K and V are stored separately
+    float get_fused_scale(int32_t il) const;
+
     std::vector<ggml_tensor *> get_k_rot() const;
     std::vector<ggml_tensor *> get_v_rot() const;
 
@@ -294,6 +297,10 @@ private:
 
         ggml_tensor * k_rot = nullptr;
         ggml_tensor * v_rot = nullptr;
+
+        // [experiment] LLAMA_KV_FUSE: != 0 if K = fused_scale*V, except for the RoPE of the K. Each head is then a single row in k:
+        // [ K/fused_scale: values that RoPE turns | V: other values | V: values that RoPE turns ], and v == nullptr
+        float fused_scale = 0.0f;
     };
 
     bool v_trans = true;  // the value tensor is transposed
@@ -456,6 +463,8 @@ public:
     //   helps understand the implementation logic of cpy_k and cpy_v
     ggml_tensor * build_input_k_idxs(ggml_context * ctx, const llama_ubatch & ubatch) const;
     ggml_tensor * build_input_v_idxs(ggml_context * ctx, const llama_ubatch & ubatch) const;
+
+    float get_fused_scale(int32_t il) const;
 
     std::vector<ggml_tensor *> get_k_rot() const;
     std::vector<ggml_tensor *> get_v_rot() const;

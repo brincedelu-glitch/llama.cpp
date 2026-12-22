@@ -27,6 +27,71 @@ static bool llama_kv_fast_enabled() {
     return enabled;
 }
 
+// [experiment] LLAMA_KV_FUSE=1: Gemma 4 global layers have a single projection for K and V: K = RoPE(c*V), with one factor c per layer, and
+// RoPE only turns 128 of the 512 values of a head. Store 640 values per head instead of 1024, see llama_kv_cache::kv_layer.
+// Returns c, or 0 if the layer cannot be fused.
+static float llama_kv_fuse_scale(const llama_model & model, uint32_t il, ggml_type type_k, ggml_type type_v, bool v_trans) {
+    static const bool enabled = [] {
+        const char * env = getenv("LLAMA_KV_FUSE");
+        return env != nullptr && atoi(env) != 0;
+    }();
+
+    const auto & hparams = model.hparams;
+
+    if (!enabled || model.arch != LLM_ARCH_GEMMA4 || hparams.is_swa(il)) {
+        return 0.0f;
+    }
+
+    const auto fail = [&](const char * reason) {
+        LLAMA_LOG_WARN("%s: layer %3d: K and V are not fused: %s\n", __func__, il, reason);
+        return 0.0f;
+    };
+
+    const auto & layer = model.layers[il];
+
+    if (v_trans) {
+        return fail("flash attention is needed");
+    }
+    if (type_k != type_v) {
+        return fail("the types of K and V are different");
+    }
+    if (hparams.n_embd_head_k(il) != 512 || hparams.n_embd_head_v(il) != 512) {
+        return fail("the head size is not 512");
+    }
+    if (layer.wqkv || layer.wv || !layer.attn_k_norm || !layer.rope_freqs) {
+        return fail("V has its own projection");
+    }
+    if (model.no_alloc()) {
+        return 1.0f; // only the sizes matter
+    }
+
+    const auto read = [](const ggml_tensor * t) {
+        std::vector<float> res(ggml_nelements(t));
+        ggml_backend_tensor_get(t, res.data(), 0, ggml_nbytes(t));
+        return res;
+    };
+
+    if (layer.attn_k_norm->type != GGML_TYPE_F32 || layer.rope_freqs->type != GGML_TYPE_F32) {
+        return fail("unexpected type of the K norm or of the RoPE factors");
+    }
+
+    const std::vector<float> norm = read(layer.attn_k_norm);
+    for (const float x : norm) {
+        if (x != norm[0] || !(x > 0.0f)) {
+            return fail("the K norm is not a single factor");
+        }
+    }
+
+    const std::vector<float> freqs = read(layer.rope_freqs);
+    for (size_t i = 0; i < freqs.size(); ++i) {
+        if ((freqs[i] < 1e20f) != (i < 64)) {
+            return fail("unexpected RoPE factors");
+        }
+    }
+
+    return norm[0];
+}
+
 // orthonormal Walsh-Hadamard rotation matrix
 // note: res^2 == I
 static void ggml_gen_hadamard(ggml_tensor * tensor) {
@@ -189,7 +254,7 @@ llama_kv_cache::llama_kv_cache(
                 const auto & layer_share = other->layers[other->map_layer_ids[il_share]];
 
                 LLAMA_LOG_WARN("%s: layer %3d: sharing with layer %d. k = %p, v = %p\n", __func__, il, il_share,
-                        layer_share.k->data, layer_share.v->data);
+                        layer_share.k->data, layer_share.v ? layer_share.v->data : nullptr);
 
                 map_layer_ids[il] = layers.size();
 
@@ -236,10 +301,13 @@ llama_kv_cache::llama_kv_cache(
             throw std::runtime_error("failed to create ggml context for kv cache");
         }
 
-        const bool has_k = true;
-        const bool has_v = !is_mla;
+        // 640 values per head instead of 512 for K and 512 for V
+        const float    fused_scale  = is_mla ? 0.0f : llama_kv_fuse_scale(model, il, type_k, type_v, v_trans);
+        const uint32_t n_embd_k_row = fused_scale != 0.0f ? n_embd_k_gqa/4*5 : n_embd_k_gqa;
 
-        ggml_tensor * k = has_k ? ggml_new_tensor_3d(ctx, type_k, n_embd_k_gqa, kv_size, n_stream) : nullptr;
+        const bool has_k = true;
+        const bool has_v = !is_mla && fused_scale == 0.0f;
+        ggml_tensor * k = has_k ? ggml_new_tensor_3d(ctx, type_k, n_embd_k_row, kv_size, n_stream) : nullptr;
         ggml_tensor * v = has_v ? ggml_new_tensor_3d(ctx, type_v, n_embd_v_gqa, kv_size, n_stream) : nullptr;
 
         has_k && ggml_format_name(k, "cache_%sk_l%d", name_tag, il);
@@ -249,13 +317,14 @@ llama_kv_cache::llama_kv_cache(
         std::vector<ggml_tensor *> v_stream;
 
         for (uint32_t s = 0; s < n_stream; ++s) {
-            k_stream.push_back(has_k ? ggml_view_2d(ctx, k, n_embd_k_gqa, kv_size, k->nb[1], s*k->nb[2]) : nullptr);
+            k_stream.push_back(has_k ? ggml_view_2d(ctx, k, n_embd_k_row, kv_size, k->nb[1], s*k->nb[2]) : nullptr);
             v_stream.push_back(has_v ? ggml_view_2d(ctx, v, n_embd_v_gqa, kv_size, v->nb[1], s*v->nb[2]) : nullptr);
         }
 
         map_layer_ids[il] = layers.size();
 
         layers.push_back({ il, k, v, model.layers[il].k_cache_s, model.layers[il].v_cache_s, k_stream, v_stream, });
+        layers.back().fused_scale = fused_scale;
     }
 
     if (reuse) {
@@ -391,7 +460,8 @@ void llama_kv_cache::init_rotation(const char * name_tag) {
     for (auto & layer : layers) {
         for (bool is_k : { true, false }) {
             const uint32_t n_rot = is_k ? n_rot_k : n_rot_v;
-            auto * cache = is_k ? layer.k : layer.v;
+            const bool is_fused = layer.fused_scale != 0.0f;
+            auto * cache = is_k ? (is_fused ? nullptr : layer.k) : (is_fused ? layer.k : layer.v);
             if (!n_rot || !cache) {
                 continue;
             }
@@ -1257,6 +1327,12 @@ void llama_kv_cache::apply_ubatch(const slot_info & sinfo, const llama_ubatch & 
 }
 
 bool llama_kv_cache::get_can_shift() const {
+    // the K and V of a fused row do not move together
+    for (const auto & layer : layers) {
+        if (layer.fused_scale != 0.0f) {
+            return false;
+        }
+    }
     // Step35 uses per-layer RoPE dims; K-shift assumes a single global n_rot.
     if (model.arch == LLM_ARCH_STEP35) {
         return false;
@@ -1296,7 +1372,7 @@ ggml_type llama_kv_cache::type_k() const {
 }
 
 ggml_type llama_kv_cache::type_v() const {
-    return layers[0].v->type;
+    return layers[0].v ? layers[0].v->type : layers[0].k->type;
 }
 
 std::vector<uint32_t> llama_kv_cache::get_layer_ids() const {
@@ -1445,13 +1521,15 @@ ggml_tensor * llama_kv_cache::get_k(ggml_context * ctx, int32_t il, uint32_t n_k
     const uint64_t kv_size      = get_size();
     const uint64_t n_embd_k_gqa = k->ne[0];
 
-    assert(n_embd_k_gqa == hparams.n_embd_k_gqa(il));
+    const bool is_fused = layers[ikv].fused_scale != 0.0f;
+
+    assert(is_fused || n_embd_k_gqa == hparams.n_embd_k_gqa(il));
 
     const uint32_t ns = sinfo.s1 - sinfo.s0 + 1;
 
     return ggml_view_4d(ctx, k,
             hparams.n_embd_head_k(il), hparams.n_head_kv(il), n_kv, ns,
-            ggml_row_size(k->type, hparams.n_embd_head_k(il)),
+            ggml_row_size(k->type, is_fused ? n_embd_k_gqa/hparams.n_head_kv(il) : hparams.n_embd_head_k(il)),
             ggml_row_size(k->type, n_embd_k_gqa),
             ggml_row_size(k->type, n_embd_k_gqa*kv_size),
             ggml_row_size(k->type, n_embd_k_gqa*kv_size)*sinfo.s0);
@@ -1459,6 +1537,14 @@ ggml_tensor * llama_kv_cache::get_k(ggml_context * ctx, int32_t il, uint32_t n_k
 
 ggml_tensor * llama_kv_cache::get_v(ggml_context * ctx, int32_t il, uint32_t n_kv, const slot_info & sinfo) const {
     const int32_t ikv = map_layer_ids.at(il);
+
+    if (layers[ikv].fused_scale != 0.0f) {
+        // the last 512 values of each head, K has the first 512 ones
+        ggml_tensor * k = get_k(ctx, il, n_kv, sinfo);
+        const int64_t n_embd_row = layers[ikv].k->ne[0]/hparams.n_head_kv(il);
+        return ggml_view_4d(ctx, layers[ikv].k, k->ne[0], k->ne[1], k->ne[2], k->ne[3], k->nb[1], k->nb[2], k->nb[3],
+                k->view_offs + ggml_row_size(k->type, n_embd_row - k->ne[0]));
+    }
 
     auto * v = layers[ikv].v;
 
@@ -1626,6 +1712,10 @@ ggml_tensor * llama_kv_cache::build_input_v_idxs(ggml_context * ctx, const llama
     ggml_set_name(v_idxs, "attn_inp_v_idxs");
 
     return v_idxs;
+}
+
+float llama_kv_cache::get_fused_scale(int32_t il) const {
+    return layers[map_layer_ids.at(il)].fused_scale;
 }
 
 std::vector<ggml_tensor *> llama_kv_cache::get_k_rot() const {
@@ -2626,9 +2716,7 @@ void llama_kv_cache::state_write_data(llama_io_write_i & io, const cell_ranges_t
     // Iterate and write all the keys first, each row is a cell
     // Get whole range at a time
     for (const auto & layer : layers) {
-        const uint32_t il = layer.il;
-
-        const uint32_t n_embd_k_gqa = hparams.n_embd_k_gqa(il);
+        const uint32_t n_embd_k_gqa = layer.k->ne[0];
 
         auto * k = layer.k_stream[cr.strm];
 
@@ -2951,7 +3039,7 @@ bool llama_kv_cache::state_read_data(llama_io_read_i & io, uint32_t strm, uint32
     for (const auto & layer : layers) {
         const uint32_t il = layer.il;
 
-        const uint32_t n_embd_k_gqa = hparams.n_embd_k_gqa(il);
+        const uint32_t n_embd_k_gqa = layer.k->ne[0];
 
         auto * k = layer.k_stream[strm];
 
@@ -3110,9 +3198,7 @@ void llama_kv_cache::state_clear(llama_seq_id seq_id, uint32_t strm, const slot_
     const bool is_contiguous = sinfo.is_contiguous();
 
     for (const auto & layer : layers) {
-        const uint32_t il = layer.il;
-
-        const uint32_t n_embd_k_gqa = hparams.n_embd_k_gqa(il);
+        const uint32_t n_embd_k_gqa = layer.k->ne[0];
 
         auto * k = layer.k_stream[strm];
 
@@ -3294,6 +3380,10 @@ ggml_tensor * llama_kv_cache_context::build_input_k_idxs(ggml_context * ctx, con
 
 ggml_tensor * llama_kv_cache_context::build_input_v_idxs(ggml_context * ctx, const llama_ubatch & ubatch) const {
     return kv->build_input_v_idxs(ctx, ubatch);
+}
+
+float llama_kv_cache_context::get_fused_scale(int32_t il) const {
+    return kv->get_fused_scale(il);
 }
 
 std::vector<ggml_tensor *> llama_kv_cache_context::get_k_rot() const {

@@ -391,6 +391,41 @@ static __device__ __forceinline__ void dequantize_V_q4_0(const void * GGML_CUDA_
     }
 }
 
+// 4 consecutive bits of the 5th bits of a q5_0 block -> 0x10 in each of the 4 bytes
+static __device__ __forceinline__ int ggml_cuda_q5_0_spread_qh(const uint32_t qh, const int shift) {
+    return ((((qh >> shift) & 0xF) * 0x00204081) & 0x01010101) << 4;
+}
+
+template <typename T, int ne>
+static __device__ __forceinline__ void dequantize_V_q5_0_half(const void * GGML_CUDA_RESTRICT vx, void * GGML_CUDA_RESTRICT dst, const int64_t i0) {
+    static_assert(std::is_same_v<T, half> && ne == 4, "bad type or ne");
+#ifdef FP16_AVAILABLE
+    const block_q5_0 * x = (const block_q5_0 *) vx;
+
+    const int64_t ib    =  i0          /  QK5_0;
+    const int     iqs   =  i0          % (QK5_0/2);
+    const int     shift = (i0 % QK5_0) / (QK5_0/2);
+
+    int q;
+    uint32_t qh;
+    ggml_cuda_memcpy_1<4, 2>(&q,  x[ib].qs + iqs);
+    ggml_cuda_memcpy_1<4, 2>(&qh, x[ib].qh);
+    q >>= 4*shift;
+    q &= 0x0F0F0F0F;
+    q |= ggml_cuda_q5_0_spread_qh(qh, i0 % QK5_0);
+    q = __vsub4(q, 0x10101010);
+
+    const int8_t * q8 = (const int8_t *) &q;
+    const half2 d = __half2half2(x[ib].d);
+
+    ((half2 *) dst)[0] = d * make_half2(q8[0], q8[1]);
+    ((half2 *) dst)[1] = d * make_half2(q8[2], q8[3]);
+#else
+    GGML_UNUSED_VARS(vx, dst, i0);
+    NO_DEVICE_CODE;
+#endif // FP16_AVAILABLE
+}
+
 template <typename T, int ne>
 static __device__ __forceinline__ void dequantize_V_q8_0(const void * GGML_CUDA_RESTRICT vx, void * GGML_CUDA_RESTRICT dst, const int64_t i0) {
     const block_q8_0 * x = (const block_q8_0 *) vx;
@@ -500,19 +535,21 @@ struct flash_attn_load_tile_dequant {
     }
 };
 
-// q4_0 -> half2 for the swizzled tiles of the MMA kernel (GGML_CUDA_FA_MMA_Q512): one thread converts a whole block of 32 values.
-// The block is read once (scale + 16 bytes of quants, 2-byte aligned) instead of once per 8 values, consecutive threads read
+// q4_0/q5_0 -> half2 for the swizzled tiles of the MMA kernel (GGML_CUDA_FA_MMA_Q512): one thread converts a whole block of 32 values.
+// The block is read once (scale + 16 bytes of quants + 4 bytes for the 5th bits of q5_0, 2-byte aligned) instead of once per 8 values, consecutive threads read
 // consecutive blocks of a row. j_0 must be a multiple of QK4_0.
-template <int warp_size, int nwarps, int I, int J, int stride_tile, bool oob_check, bool KV_indirection>
-struct flash_attn_load_tile_q4_0_block {
+template <int warp_size, int nwarps, int I, int J, int stride_tile, bool oob_check, bool KV_indirection, typename T_src>
+struct flash_attn_load_tile_q45_0_block {
     static __device__ __forceinline__ void load(
-            const block_q4_0 * const __restrict__ KV, half2 * const __restrict__ tile_KV, const int D2, const int stride_KV,
+            const T_src * const __restrict__ KV, half2 * const __restrict__ tile_KV, const int D2, const int stride_KV,
             const int k_VKQ_0, const int i_sup, const int32_t * const __restrict__ indices, const int j_0 = 0) {
         constexpr int cpy_ne    = 4;           // half2 per 16 byte chunk
         constexpr int nchunks   = QK4_0 / 8;   // 16 byte chunks per block
         constexpr int bpr_max   = J / QK4_0;   // blocks per row
         constexpr int nthreads  = nwarps*warp_size;
-        static_assert(J % QK4_0 == 0, "bad J");
+        constexpr bool is_q5    = std::is_same_v<T_src, block_q5_0>;
+        static_assert(is_q5 || std::is_same_v<T_src, block_q4_0>, "bad type");
+        static_assert(QK4_0 == QK5_0 && J % QK4_0 == 0, "bad J");
 
         const int bpr = 2*D2 / QK4_0;
         const int ib0 = j_0 / QK4_0;
@@ -539,10 +576,14 @@ struct flash_attn_load_tile_q4_0_block {
             }
 
             int q[4] = {0, 0, 0, 0};
+            uint32_t qh = 0;
             half2 d2 = make_half2(0.0f, 0.0f);
             if (!oob_check || i < i_sup) {
-                const block_q4_0 * x = KV + i_KV*stride_KV + ib0 + b;
+                const T_src * x = KV + i_KV*stride_KV + ib0 + b;
                 ggml_cuda_memcpy_1<16, 2>(q, x->qs);
+                if constexpr (is_q5) {
+                    ggml_cuda_memcpy_1<4, 2>(&qh, x->qh);
+                }
                 d2 = __half2half2(x->d);
             }
 
@@ -554,7 +595,12 @@ struct flash_attn_load_tile_q4_0_block {
 #pragma unroll
                 for (int w = 0; w < 2; ++w) {
                     int v = (q[2*(c % 2) + w] >> shift) & 0x0F0F0F0F;
-                    v = __vsub4(v, 0x08080808);
+                    if constexpr (is_q5) {
+                        v |= ggml_cuda_q5_0_spread_qh(qh, 8*c + 4*w);
+                        v  = __vsub4(v, 0x10101010);
+                    } else {
+                        v  = __vsub4(v, 0x08080808);
+                    }
                     const int8_t * v8 = (const int8_t *) &v;
                     tmp[2*w + 0] = d2 * make_half2(v8[0], v8[1]);
                     tmp[2*w + 1] = d2 * make_half2(v8[2], v8[3]);
@@ -578,8 +624,14 @@ struct flash_attn_load_tile_impl<warp_size, nwarps, I, J, stride_tile, use_cp_as
 template <int warp_size, int nwarps, int I, int J, int stride_tile, bool use_cp_async, bool oob_check, bool KV_indirection>
 struct flash_attn_load_tile_impl<warp_size, nwarps, I, J, stride_tile, use_cp_async, oob_check, false, KV_indirection, true, block_q4_0, half2> :
     std::conditional_t<nwarps*warp_size == 128,
-        flash_attn_load_tile_q4_0_block<warp_size, nwarps, I, J, stride_tile, oob_check, KV_indirection>,
+        flash_attn_load_tile_q45_0_block<warp_size, nwarps, I, J, stride_tile, oob_check, KV_indirection, block_q4_0>,
         flash_attn_load_tile_dequant<warp_size, nwarps, I, J, stride_tile, oob_check, KV_indirection, block_q4_0, half2, 4, dequantize_V_q4_0<half, 4>, true>> {};
+
+template <int warp_size, int nwarps, int I, int J, int stride_tile, bool use_cp_async, bool oob_check, bool KV_indirection>
+struct flash_attn_load_tile_impl<warp_size, nwarps, I, J, stride_tile, use_cp_async, oob_check, false, KV_indirection, true, block_q5_0, half2> :
+    std::conditional_t<nwarps*warp_size == 128,
+        flash_attn_load_tile_q45_0_block<warp_size, nwarps, I, J, stride_tile, oob_check, KV_indirection, block_q5_0>,
+        flash_attn_load_tile_dequant<warp_size, nwarps, I, J, stride_tile, oob_check, KV_indirection, block_q5_0, half2, 4, dequantize_V_q5_0_half<half, 4>, true>> {};
 
 template <int warp_size, int nwarps, int I, int J, int stride_tile, bool use_cp_async, bool oob_check, bool KV_indirection, bool use_swizzle>
 struct flash_attn_load_tile_impl<warp_size, nwarps, I, J, stride_tile, use_cp_async, oob_check, false, KV_indirection, use_swizzle, block_q8_0, half2> :
@@ -617,6 +669,8 @@ static __host__ __device__ auto ggml_cuda_fattn_kv_dtype() {
         return half2{};
     } else if constexpr (type == GGML_TYPE_Q4_0) {
         return block_q4_0{};
+    } else if constexpr (type == GGML_TYPE_Q5_0) {
+        return block_q5_0{};
     } else if constexpr (type == GGML_TYPE_Q8_0) {
         return block_q8_0{};
     } else {
@@ -631,6 +685,8 @@ static constexpr __host__ __device__ int ggml_cuda_fattn_kv_ne() {
         return 2;
     } else if constexpr (std::is_same_v<T, block_q4_0>) {
         return QK4_0;
+    } else if constexpr (std::is_same_v<T, block_q5_0>) {
+        return QK5_0;
     } else {
         static_assert(std::is_same_v<T, block_q8_0>, "bad type");
         return QK8_0;

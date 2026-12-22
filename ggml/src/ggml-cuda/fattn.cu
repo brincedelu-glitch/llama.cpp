@@ -646,8 +646,8 @@ static void ggml_cuda_flash_attn_ext_mma_f16_switch_head_size(ggml_backend_cuda_
     }
 }
 
-// [experiment] NVIDIA, head size 512 (Gemma 4 global layers), q4_0 K/V, GQA ratio multiple of 8:
-// the MMA kernel reads the q4_0 blocks directly and converts them to f16 while loading its tiles, instead of converting
+// [experiment] NVIDIA, head size 512 (Gemma 4 global layers), q4_0/q5_0/q8_0 K/V, GQA ratio multiple of 8:
+// the MMA kernel reads the quantized blocks directly and converts them to f16 while loading its tiles, instead of converting
 // the whole K/V view to f16 first. GGML_CUDA_FA_MMA_Q512=N enables it for up to N Q columns (0 = off).
 static int ggml_cuda_fa_mma_q512_max_cols() {
     static const int max_cols = [] {
@@ -671,21 +671,24 @@ static bool ggml_cuda_fa_mma_q512_native(const int cc, const ggml_tensor * dst) 
     if (!GGML_CUDA_CC_IS_NVIDIA(cc) || !turing_mma_available(cc)) {
         return false;
     }
-    if (K->ne[0] != 512 || V->ne[0] != 512 || K->type != GGML_TYPE_Q4_0 || V->type != GGML_TYPE_Q4_0) {
+    if (K->ne[0] != 512 || V->ne[0] != 512 || K->type != V->type) {
+        return false;
+    }
+    if (K->type != GGML_TYPE_Q4_0 && K->type != GGML_TYPE_Q5_0 && K->type != GGML_TYPE_Q8_0) {
         return false;
     }
     if (Q->ne[2] % K->ne[2] != 0 || (Q->ne[2] / K->ne[2]) % 8 != 0) {
         return false;
     }
-    if (K->nb[1] % sizeof(block_q4_0) != 0 || V->nb[1] % sizeof(block_q4_0) != 0) {
+    if (K->nb[1] % ggml_type_size(K->type) != 0 || V->nb[1] % ggml_type_size(V->type) != 0) {
         return false;
     }
     return ggml_cuda_flash_attn_ext_mma_f16_get_ncols2(cc, dst) == 8;
 }
 
-static void ggml_cuda_flash_attn_ext_mma_q512_native(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+template <ggml_type t>
+static void ggml_cuda_flash_attn_ext_mma_q512_native_case(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     const ggml_tensor * Q = dst->src[0];
-    constexpr ggml_type t = GGML_TYPE_Q4_0;
     if (Q->ne[1] <= 1) {
         ggml_cuda_flash_attn_ext_mma_f16_case<512, 512, 1, 8, t, t>(ctx, dst);
     } else if (Q->ne[1] <= 2) {
@@ -694,6 +697,16 @@ static void ggml_cuda_flash_attn_ext_mma_q512_native(ggml_backend_cuda_context &
         ggml_cuda_flash_attn_ext_mma_f16_case<512, 512, 4, 8, t, t>(ctx, dst);
     } else {
         ggml_cuda_flash_attn_ext_mma_f16_case<512, 512, 8, 8, t, t>(ctx, dst);
+    }
+}
+
+static void ggml_cuda_flash_attn_ext_mma_q512_native(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+    switch (dst->src[1]->type) {
+        case GGML_TYPE_Q4_0: ggml_cuda_flash_attn_ext_mma_q512_native_case<GGML_TYPE_Q4_0>(ctx, dst); break;
+        case GGML_TYPE_Q5_0: ggml_cuda_flash_attn_ext_mma_q512_native_case<GGML_TYPE_Q5_0>(ctx, dst); break;
+        case GGML_TYPE_Q8_0: ggml_cuda_flash_attn_ext_mma_q512_native_case<GGML_TYPE_Q8_0>(ctx, dst); break;
+        default:
+            GGML_ABORT("fatal error");
     }
 }
 
