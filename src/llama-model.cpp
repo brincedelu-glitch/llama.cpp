@@ -1081,6 +1081,25 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
     memset(&split_state, 0, sizeof(split_state));
     tensor_config tc = get_tensor_config();
     split_state.axis = tc.axis;
+
+    // [experiment] LLAMA_TS_ATTN_NEAREST=1: round the attention heads of every layer to the nearest split instead of rounding down
+    // and rotating which device gets the remainder. With few KV heads the rotation makes the layers alternate between two splits
+    // (Gemma 4 global layers, 4 KV heads, 39/61: 1/3 and 2/2) and every device waits for the other one in turn.
+    // The target and its MTP drafter both use it, so the KV cache they share is split in the same way.
+    static const bool ts_attn_nearest = [] {
+        const char * env = getenv("LLAMA_TS_ATTN_NEAREST");
+        const bool enabled = env != nullptr && atoi(env) != 0;
+        if (enabled) {
+            LLAMA_LOG_INFO("%s: LLAMA_TS_ATTN_NEAREST: attention heads split to nearest, no rotation\n", "llama_model");
+        }
+        return enabled;
+    }();
+    const bool nearest = ts_attn_nearest &&
+        (ud->model->arch == LLM_ARCH_GEMMA4 || ud->model->arch == LLM_ARCH_GEMMA4_ASSISTANT) &&
+        (tensor_name.find(".attn_") != std::string::npos || tensor_name.compare(0, 6, "cache_") == 0);
+    if (nearest) {
+        tc.rotation = 0;
+    }
     if (split_state.axis >= 0 && split_state.axis < GGML_MAX_DIMS) {
         const int64_t blck_size = ggml_blck_size(tc.tensor_axis_0->type);
         const float * tensor_split = ud->model->tensor_split();
@@ -1103,6 +1122,9 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
             for (; j < ud->n_devices - 1; j++) {
                 int64_t high = tensor_split_scan.back() == 0.0f ?
                     ne_s * (j+1)/ud->n_devices : ne_s * tensor_split_scan[j]/tensor_split_scan.back();
+                if (nearest) {
+                    high = std::min(high + g_s/2, ne_s);
+                }
                 if (high % g_s != 0) {
                     high -= high % g_s;
                 }
