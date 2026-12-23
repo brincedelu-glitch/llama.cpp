@@ -11,6 +11,13 @@
 
 #include <cstdint>
 
+// GGML_CUDA_FA_GEMMA_ONLY: only compile the kernels for head sizes 256 and 512, to shorten the build while experimenting.
+#ifdef GGML_CUDA_FA_GEMMA_ONLY
+static constexpr bool ggml_cuda_fa_head_compiled(const int DKQ) { return DKQ == 256 || DKQ == 512; }
+#else
+static constexpr bool ggml_cuda_fa_head_compiled(const int /*DKQ*/) { return true; }
+#endif // GGML_CUDA_FA_GEMMA_ONLY
+
 #define FATTN_KQ_STRIDE       256
 #define HALF_MAX_HALF         __float2half(65504.0f/2) // Use neg. of this instead of -INFINITY to initialize KQ max vals to avoid NaN upon subtraction.
 #define SOFTMAX_FTZ_THRESHOLD -20.0f                   // Softmax exp. of values smaller than this are flushed to zero to avoid NaNs.

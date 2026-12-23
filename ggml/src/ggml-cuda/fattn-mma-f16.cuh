@@ -2233,6 +2233,9 @@ static bool ggml_cuda_fa_kq_f16() {
 
 template <int DKQ, int DV, int ncols1, int ncols2, ggml_type type_K = GGML_TYPE_F16, ggml_type type_V = GGML_TYPE_F16>
 void ggml_cuda_flash_attn_ext_mma_f16_case(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+    if constexpr (!ggml_cuda_fa_head_compiled(DKQ)) {
+        GGML_ABORT("FlashAttention head size %d not compiled, rebuild with -DGGML_CUDA_FA_GEMMA_ONLY=OFF", DKQ);
+    } else {
     using T_K = decltype(ggml_cuda_fattn_kv_dtype<type_K>());
     using T_V = decltype(ggml_cuda_fattn_kv_dtype<type_V>());
 
@@ -2337,6 +2340,9 @@ void ggml_cuda_flash_attn_ext_mma_f16_case(ggml_backend_cuda_context & ctx, ggml
             }
         }
     } else {
+#ifdef GGML_CUDA_FA_GEMMA_ONLY
+        GGML_ABORT("FlashAttention logit softcapping not compiled, rebuild with -DGGML_CUDA_FA_GEMMA_ONLY=OFF");
+#else
         constexpr bool use_logit_softcap = true;
         constexpr bool use_sparse_kernel = false;
         fattn_kernel = flash_attn_ext_f16<DKQ, DV, ncols1, ncols2, use_logit_softcap, V_is_K_view, use_sparse_kernel, type_K, type_V>;
@@ -2346,6 +2352,7 @@ void ggml_cuda_flash_attn_ext_mma_f16_case(ggml_backend_cuda_context & ctx, ggml
             CUDA_CHECK(cudaFuncSetAttribute(reinterpret_cast<fattn_kernel_ptr_t>(fattn_kernel), cudaFuncAttributeMaxDynamicSharedMemorySize, nbytes_shared_total));
             shared_memory_limit_raised[id] = true;
         }
+#endif // GGML_CUDA_FA_GEMMA_ONLY
     }
 
     // With a quantized type the kernel reads K/V in place, else they are converted to F16 first if needed.
@@ -2355,6 +2362,7 @@ void ggml_cuda_flash_attn_ext_mma_f16_case(ggml_backend_cuda_context & ctx, ggml
     const bool async_kv_preload = nstages == 2 && !use_sparse;
     launch_fattn<DV, ncols1, ncols2, T_K, T_V>
         (ctx, dst, fattn_kernel, nwarps, nbytes_shared_total, nbatch_fa, need_f16_K, need_f16_V, true, use_sparse, warp_size_host, async_kv_preload);
+    }
 }
 
 
@@ -2433,3 +2441,19 @@ extern DECL_FATTN_MMA_F16_CASE(576, 512,  8,  4, GGML_TYPE_F16, GGML_TYPE_F16);
 extern DECL_FATTN_MMA_F16_CASE(576, 512, 16,  4, GGML_TYPE_F16, GGML_TYPE_F16);
 extern DECL_FATTN_MMA_F16_CASE(576, 512,  1, 32, GGML_TYPE_F16, GGML_TYPE_F16);
 extern DECL_FATTN_MMA_F16_CASE(576, 512,  2, 32, GGML_TYPE_F16, GGML_TYPE_F16);
+
+#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+// one template instance per file (template-instances/fattn-mma-q512-instance-*.cu), else they would all be compiled in fattn.cu
+extern DECL_FATTN_MMA_F16_CASE(512, 512, 1, 8, GGML_TYPE_Q4_0, GGML_TYPE_Q4_0);
+extern DECL_FATTN_MMA_F16_CASE(512, 512, 2, 8, GGML_TYPE_Q4_0, GGML_TYPE_Q4_0);
+extern DECL_FATTN_MMA_F16_CASE(512, 512, 4, 8, GGML_TYPE_Q4_0, GGML_TYPE_Q4_0);
+extern DECL_FATTN_MMA_F16_CASE(512, 512, 8, 8, GGML_TYPE_Q4_0, GGML_TYPE_Q4_0);
+extern DECL_FATTN_MMA_F16_CASE(512, 512, 1, 8, GGML_TYPE_Q5_0, GGML_TYPE_Q5_0);
+extern DECL_FATTN_MMA_F16_CASE(512, 512, 2, 8, GGML_TYPE_Q5_0, GGML_TYPE_Q5_0);
+extern DECL_FATTN_MMA_F16_CASE(512, 512, 4, 8, GGML_TYPE_Q5_0, GGML_TYPE_Q5_0);
+extern DECL_FATTN_MMA_F16_CASE(512, 512, 8, 8, GGML_TYPE_Q5_0, GGML_TYPE_Q5_0);
+extern DECL_FATTN_MMA_F16_CASE(512, 512, 1, 8, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0);
+extern DECL_FATTN_MMA_F16_CASE(512, 512, 2, 8, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0);
+extern DECL_FATTN_MMA_F16_CASE(512, 512, 4, 8, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0);
+extern DECL_FATTN_MMA_F16_CASE(512, 512, 8, 8, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0);
+#endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)

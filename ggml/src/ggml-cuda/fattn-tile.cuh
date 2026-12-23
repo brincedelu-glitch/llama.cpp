@@ -1387,6 +1387,9 @@ static void launch_fattn_tile_switch_ncols2(ggml_backend_cuda_context & ctx, ggm
 
 template <int DKQ, int DV, ggml_type type_K, ggml_type type_V>
 void ggml_cuda_flash_attn_ext_tile_case(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+    if constexpr (!ggml_cuda_fa_head_compiled(DKQ)) {
+        GGML_ABORT("FlashAttention head size %d not compiled, rebuild with -DGGML_CUDA_FA_GEMMA_ONLY=OFF", DKQ);
+    } else {
     const ggml_tensor * KQV = dst;
 
     float logit_softcap;
@@ -1398,6 +1401,7 @@ void ggml_cuda_flash_attn_ext_tile_case(ggml_backend_cuda_context & ctx, ggml_te
     } else {
         constexpr bool use_logit_softcap = true;
         launch_fattn_tile_switch_ncols2<DKQ, DV, use_logit_softcap, type_K, type_V>(ctx, dst);
+    }
     }
 }
 

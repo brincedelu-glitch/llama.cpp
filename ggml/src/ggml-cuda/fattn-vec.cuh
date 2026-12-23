@@ -597,6 +597,9 @@ void ggml_cuda_flash_attn_ext_vec_case_impl(ggml_backend_cuda_context & ctx, ggm
 
 template <int D, ggml_type type_K, ggml_type type_V>
 void ggml_cuda_flash_attn_ext_vec_case(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+    if constexpr (!ggml_cuda_fa_head_compiled(D)) {
+        GGML_ABORT("FlashAttention head size %d not compiled, rebuild with -DGGML_CUDA_FA_GEMMA_ONLY=OFF", D);
+    } else {
     const ggml_tensor * KQV = dst;
     const ggml_tensor * Q   = dst->src[0];
 
@@ -625,6 +628,7 @@ void ggml_cuda_flash_attn_ext_vec_case(ggml_backend_cuda_context & ctx, ggml_ten
     } else {
         constexpr bool use_logit_softcap = true;
         ggml_cuda_flash_attn_ext_vec_case_impl<D, cols_per_block, type_K, type_V, use_logit_softcap>(ctx, dst);
+    }
     }
 }
 
