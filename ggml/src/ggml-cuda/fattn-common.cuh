@@ -11,9 +11,9 @@
 
 #include <cstdint>
 
-// GGML_CUDA_FA_GEMMA_ONLY: only compile the kernels for head sizes 256 and 512, to shorten the build while experimenting.
+// GGML_CUDA_FA_GEMMA_ONLY: only compile the kernels for head sizes 256 and 512 (text) and 72 (vision encoder), to shorten the build while experimenting.
 #ifdef GGML_CUDA_FA_GEMMA_ONLY
-static constexpr bool ggml_cuda_fa_head_compiled(const int DKQ) { return DKQ == 256 || DKQ == 512; }
+static constexpr bool ggml_cuda_fa_head_compiled(const int DKQ) { return DKQ == 72 || DKQ == 256 || DKQ == 512; }
 #else
 static constexpr bool ggml_cuda_fa_head_compiled(const int /*DKQ*/) { return true; }
 #endif // GGML_CUDA_FA_GEMMA_ONLY
