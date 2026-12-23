@@ -720,6 +720,18 @@ namespace ggml_cuda_mma {
         return ret;
     }
 
+    template <int I, int J>
+    static __device__ __forceinline__ tile<I, 2*J, float> get_float(const tile<I, J, half2> & t) {
+        tile<I, 2*J, float> ret;
+#pragma unroll
+        for (int l = 0; l < t.ne; ++l) {
+            const float2 f = __half22float2(t.x[l]);
+            ret.x[2*l + 0] = f.x;
+            ret.x[2*l + 1] = f.y;
+        }
+        return ret;
+    }
+
     static __device__ __forceinline__ tile<8, 8, half2> get_transposed(const tile<16, 4, half2> & t) {
         tile<8, 8, half2> ret;
         ret.x[0] = ggml_cuda_movmatrix(t.x[0]);

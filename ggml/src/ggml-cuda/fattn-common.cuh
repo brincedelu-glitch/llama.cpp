@@ -613,6 +613,69 @@ struct flash_attn_load_tile_q45_0_block {
     }
 };
 
+// Same as flash_attn_load_tile_q45_0_block::load for a whole row (J == D) without OOB check, in two steps: fetch issues the global loads early,
+// store waits for them, converts the blocks and writes them to the tile. The latency is hidden by the work in between.
+template <int warp_size, int nwarps, int I, int J, int stride_tile, typename T_src>
+struct flash_attn_q45_0_ahead {
+    static constexpr int nthreads = nwarps*warp_size;
+    static constexpr int bpr      = J / QK4_0;
+    static constexpr int n        = I*bpr / nthreads;
+    static constexpr bool is_q5   = std::is_same_v<T_src, block_q5_0>;
+    static constexpr int nchunks  = QK4_0 / 8;
+    static_assert(I*bpr % nthreads == 0, "bad thread count");
+
+    int q[n][4];
+    uint32_t qh[n];
+    half d[n];
+
+    __device__ __forceinline__ void fetch(
+            const T_src * const __restrict__ KV, const int stride_KV, const int k_VKQ_0, const int32_t * const __restrict__ indices) {
+        const int tid = threadIdx.y*warp_size + threadIdx.x;
+#pragma unroll
+        for (int l = 0; l < n; ++l) {
+            const int t = l*nthreads + tid;
+            const int64_t i_KV = indices ? max(indices[k_VKQ_0 + t/bpr], 0) : k_VKQ_0 + t/bpr;
+            const T_src * x = KV + i_KV*stride_KV + t%bpr;
+            ggml_cuda_memcpy_1<16, 2>(q[l], x->qs);
+            if constexpr (is_q5) {
+                ggml_cuda_memcpy_1<4, 2>(&qh[l], x->qh);
+            }
+            ggml_cuda_memcpy_1<2>(&d[l], &x->d);
+        }
+    }
+
+    __device__ __forceinline__ void store(half2 * const __restrict__ tile_KV) const {
+        const int tid = threadIdx.y*warp_size + threadIdx.x;
+#pragma unroll
+        for (int l = 0; l < n; ++l) {
+            const int t = l*nthreads + tid;
+            const int i = t / bpr;
+            const int b = t % bpr;
+            const half2 d2 = make_half2(d[l], d[l]);
+#pragma unroll
+            for (int c = 0; c < nchunks; ++c) {
+                const int shift = 4*(c / 2);
+                __align__(16) half2 tmp[4];
+#pragma unroll
+                for (int w = 0; w < 2; ++w) {
+                    int v = (q[l][2*(c % 2) + w] >> shift) & 0x0F0F0F0F;
+                    if constexpr (is_q5) {
+                        v |= ggml_cuda_q5_0_spread_qh(qh[l], 8*c + 4*w);
+                        v  = __vsub4(v, 0x10101010);
+                    } else {
+                        v  = __vsub4(v, 0x08080808);
+                    }
+                    const int8_t * v8 = (const int8_t *) &v;
+                    tmp[2*w + 0] = d2 * make_half2(v8[0], v8[1]);
+                    tmp[2*w + 1] = d2 * make_half2(v8[2], v8[3]);
+                }
+                half2 * dst = ggml_cuda_mma::swizzle<stride_tile>(tile_KV, i*stride_tile + (b*nchunks + c)*4, i);
+                ggml_cuda_memcpy_1<16>(dst, tmp);
+            }
+        }
+    }
+};
+
 // half2 tiles (tile kernel and, with GGML_CUDA_FA_MMA_Q512, the MMA kernel): the quantized data is always loaded synchronously,
 // use_cp_async is ignored, the MMA kernel waits for the cp.async copies of the mask only.
 template <int warp_size, int nwarps, int I, int J, int stride_tile, bool use_cp_async, bool oob_check, bool KV_indirection>
