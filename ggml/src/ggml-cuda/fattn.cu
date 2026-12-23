@@ -686,7 +686,7 @@ static bool ggml_cuda_fa_mma_q512_native(const int cc, const ggml_tensor * dst) 
     return ggml_cuda_flash_attn_ext_mma_f16_get_ncols2(cc, dst) == 8;
 }
 
-// The same for head size 256 (Gemma 4 sliding window layers), q8_0 K/V, a GQA ratio of 2 and 3 or 4 Q columns (MTP verification):
+// The same for head size 256 (Gemma 4 sliding window layers), q8_0 K/V, a GQA ratio of 2 and 3 to 8 Q columns (MTP verification):
 // the vec kernel already reads q8_0 in place for fewer columns. GGML_CUDA_FA_MMA_Q256=0 disables it.
 static bool ggml_cuda_fa_mma_q256_native(const int cc, const ggml_tensor * dst) {
     static const bool enabled = [] {
@@ -703,7 +703,7 @@ static bool ggml_cuda_fa_mma_q256_native(const int cc, const ggml_tensor * dst) 
     if (K->ne[0] != 256 || V->ne[0] != 256 || K->type != GGML_TYPE_Q8_0 || V->type != GGML_TYPE_Q8_0) {
         return false;
     }
-    if (Q->ne[1] < 3 || Q->ne[1] > 4 || Q->ne[2] != 2*K->ne[2]) {
+    if (Q->ne[1] < 3 || Q->ne[1] > 8 || Q->ne[2] != 2*K->ne[2]) {
         return false;
     }
     for (const ggml_tensor * t : {K, V}) {
@@ -753,7 +753,11 @@ static void ggml_cuda_flash_attn_ext_mma_f16(ggml_backend_cuda_context & ctx, gg
         return;
     }
     if (ggml_cuda_fa_mma_q256_native(ggml_cuda_info().devices[ggml_cuda_get_device()].cc, dst)) {
-        ggml_cuda_flash_attn_ext_mma_f16_case<256, 256, 4, 2, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0>(ctx, dst);
+        if (dst->src[0]->ne[1] <= 4) {
+            ggml_cuda_flash_attn_ext_mma_f16_case<256, 256, 4, 2, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0>(ctx, dst);
+        } else {
+            ggml_cuda_flash_attn_ext_mma_f16_case<256, 256, 8, 2, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0>(ctx, dst);
+        }
         return;
     }
 
