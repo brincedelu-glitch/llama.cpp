@@ -58,6 +58,15 @@ struct llama_context {
     //   - etc.
     void sched_reserve();
 
+    // reserve the compute buffers of the active scheduler lane
+    void sched_reserve_lane();
+
+    // make a scheduler lane the active one (sched, gf_res_prev, backend_ptrs)
+    void lane_switch(int lane);
+
+    // start the reads in lane_outputs
+    void lane_read_outputs();
+
     void synchronize();
 
     const llama_model   & get_model()   const;
@@ -482,6 +491,33 @@ private:
     llm_graph_result_ptr gf_res_reserve;
 
     llm_graph_result * gf_res_prev_active = nullptr;
+
+    // Lanes (LLAMA_SPLIT_OVERLAP, split mode tensor): consecutive large ubatches alternate between two schedulers
+    // whose meta backends compute on their own streams, so that the AllReduce of one ubatch overlaps with the compute
+    // of the other. Each lane has its own compute buffers. The inactive lane keeps its state here; outside of
+    // decode() lane 0 is always the active one.
+    // Adapted from https://github.com/Piggidragon/llama.cpp (--split-overlap)
+    struct sched_lane {
+        ggml_backend_sched_ptr              sched;
+        std::array<llm_graph_result_ptr, 2> gf_res_prev;
+        llm_graph_result *                  gf_res_prev_active = nullptr;
+        std::vector<ggml_backend_t>         backend_ptrs;
+    };
+    ggml_backend_ptr backend_lane1; // the meta backend of lane 1
+    sched_lane       lane_other;
+    int              lane_active      = 0;
+    int              lane_next        = 1; // the lane of the next large ubatch
+    bool             lanes            = false;
+    uint32_t         lanes_min_tokens = 128; // smaller ubatches stay on lane 0
+
+    // outputs of the last ubatch that are still to be read
+    struct lane_output {
+        ggml_backend_t      backend;
+        const ggml_tensor * tensor;
+        float *             data;
+        size_t              size;
+    };
+    std::vector<lane_output> lane_outputs;
 
     // host buffer for the model output (logits and embeddings)
     ggml_backend_buffer_ptr buf_output;

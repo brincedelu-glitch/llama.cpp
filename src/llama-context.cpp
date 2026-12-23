@@ -1,3 +1,4 @@
+#include "ggml-backend-lanes.h"
 #include "llama-context.h"
 
 #include "ggml.h"
@@ -531,6 +532,37 @@ llama_context::llama_context(
             }
         }
 
+        // LLAMA_SPLIT_OVERLAP=1: a second meta backend for the lanes, see llama_context::sched_lane
+        // a draft context only gets small ubatches, it stays on one lane
+        // the CPU parts of a graph run synchronously when the scheduler gets to them, outside of the order between the lanes:
+        // the KV cache, all layers and the experts must be on the devices
+        {
+            const char * env = getenv("LLAMA_SPLIT_OVERLAP");
+            if (env && atoi(env) != 0 && cparams.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT && cparams.ctx_other == nullptr) {
+                // the exchanges of a smaller ubatch use a kernel that waits for the other GPU, the lanes only do copy-engine exchanges
+                lanes_min_tokens = std::max<uint32_t>(128, (1024*1024 + 2*hparams.n_embd - 1)/(2*hparams.n_embd));
+                if (atoi(env) > 1) {
+                    lanes_min_tokens = atoi(env); // for tests with small models
+                }
+
+                const bool full_offload = model.n_gpu_layers() > model.hparams.n_layer_all;
+                if (model.split_mode() == LLAMA_SPLIT_MODE_TENSOR && model.devices.size() == 1 && backends.size() == 1 && cparams.n_ubatch >= lanes_min_tokens &&
+                        cparams.offload_kqv && full_offload && !model.has_tensor_overrides() && cparams.moe_cache_size == 0) {
+                    backend_lane1.reset(ggml_backend_dev_init(model.devices[0].dev, nullptr));
+                    if (backend_lane1 && ggml_backend_meta_share_lanes(backends[0].get(), backend_lane1.get())) {
+                        lanes = true;
+                        LLAMA_LOG_WARN("%s: split overlap: ubatches of at least %u tokens alternate between two schedulers\n", __func__, lanes_min_tokens);
+                    } else {
+                        backend_lane1.reset();
+                        LLAMA_LOG_WARN("%s: split overlap needs devices with events, it is not used\n", __func__);
+                    }
+                } else {
+                    LLAMA_LOG_WARN("%s: split overlap needs split mode tensor, all layers and the KV cache on the devices and a ubatch of at least %u tokens, it is not used\n",
+                            __func__, lanes_min_tokens);
+                }
+            }
+        }
+
         // add CPU backend
         backend_cpu = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr);
         if (backend_cpu == nullptr) {
@@ -602,6 +634,14 @@ llama_context::llama_context(
             backend_buft.push_back(buft);
             backend_ptrs.push_back(backend.get());
             backend_buf_exp_size.push_back(0);
+        }
+
+        if (lanes) {
+            lane_other.backend_ptrs    = backend_ptrs;
+            lane_other.backend_ptrs[0] = backend_lane1.get();
+            for (auto & res : lane_other.gf_res_prev) {
+                res = std::make_unique<llm_graph_result>(graph_max_nodes());
+            }
         }
 
         LLAMA_LOG_DEBUG("%s: backend_ptrs.size() = %zu\n", __func__, backend_ptrs.size());
@@ -946,6 +986,30 @@ void llama_context::sched_sync_family() {
     }
 }
 
+void llama_context::lane_switch(int lane) {
+    if (!lanes || lane == lane_active) {
+        return;
+    }
+    std::swap(sched,              lane_other.sched);
+    std::swap(gf_res_prev,        lane_other.gf_res_prev);
+    std::swap(gf_res_prev_active, lane_other.gf_res_prev_active);
+    std::swap(backend_ptrs,       lane_other.backend_ptrs);
+    lane_active = lane;
+
+    // The meta buffers that both lanes use (weights, KV cache) map the views of a graph to the simple tensors of each
+    // device in a rotating pair of containers: a rebuild in the meta backend clears the container of the previous
+    // graph. After the other lane has computed, the views of this lane's previous graph may be gone, so the graph is
+    // built and allocated again instead of reused.
+    gf_res_prev_active = nullptr;
+}
+
+void llama_context::lane_read_outputs() {
+    for (const auto & out : lane_outputs) {
+        ggml_backend_tensor_get_async(out.backend, out.tensor, out.data, 0, out.size);
+    }
+    lane_outputs.clear();
+}
+
 void llama_context::sched_reserve() {
     // the contexts that share the compute buffers must be done with them, before this context uses or grows them
     sched_sync_family();
@@ -956,9 +1020,18 @@ void llama_context::sched_reserve() {
 
     sched_need_reserve = false;
 
-    LLAMA_LOG_INFO("%s: reserving ...\n", __func__);
-
+    GGML_ASSERT(lane_active == 0);
     synchronize();
+    if (lanes) {
+        lane_switch(1);
+        sched_reserve_lane();
+        lane_switch(0);
+    }
+    sched_reserve_lane();
+}
+
+void llama_context::sched_reserve_lane() {
+    LLAMA_LOG_INFO("%s: reserving%s ...\n", __func__, lanes ? (lane_active ? " lane 1" : " lane 0") : "");
 
     const int64_t t_start_us = ggml_time_us();
 
@@ -1141,6 +1214,9 @@ void llama_context::synchronize() {
     }
 
     ggml_backend_sched_synchronize(sched.get());
+    if (lane_other.sched) {
+        ggml_backend_sched_synchronize(lane_other.sched.get());
+    }
 
     // FIXME: if multiple single tokens are evaluated without a synchronization,
     // the stats will be added to the prompt evaluation stats
@@ -2633,9 +2709,30 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
 
         ggml_status status;
 
+        // large ubatches alternate between the lanes, also across calls
+        if (lanes) {
+            const bool large = ubatch.n_tokens >= lanes_min_tokens;
+            if (lane_active == (large ? lane_next : 0)) {
+                // the graph that holds these outputs is about to be replaced
+                lane_read_outputs();
+            }
+            if (large) {
+                lane_switch(lane_next);
+                lane_next ^= 1;
+            } else {
+                lane_switch(0);
+                ggml_backend_sched_synchronize(lane_other.sched.get());
+            }
+        }
+
         const auto * res = process_ubatch(ubatch, ctx_type_to_graph_type(cparams.ctx_type), mctx.get(), status);
 
+        // now that this ubatch is on its way, read the outputs of the previous one
+        lane_read_outputs();
+
         if (!res) {
+            lane_switch(0);
+
             // the last ubatch failed or was aborted -> remove all positions of that ubatch from the memory module
             llama_pos pos_min[LLAMA_MAX_SEQ];
             for (int s = 0; s < LLAMA_MAX_SEQ; ++s) {
@@ -2692,7 +2789,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
             if (n_outputs) {
                 GGML_ASSERT( n_outputs_prev + n_outputs <= n_outputs_all);
                 GGML_ASSERT((n_outputs_prev + n_outputs)*n_vocab <= (int64_t) logits.size);
-                ggml_backend_tensor_get_async(backend_res, t_logits, logits_out, 0, n_outputs*n_vocab*sizeof(float));
+                lane_outputs.push_back({ backend_res, t_logits, logits_out, n_outputs*n_vocab*sizeof(float) });
             }
         }
 
@@ -2777,7 +2874,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
                 float * embd_nextn_out = embd_nextn.data + offset*n_embd;
 
                 GGML_ASSERT((offset + n_rows)*n_embd <= (int64_t) embd_nextn.size);
-                ggml_backend_tensor_get_async(backend_h, t_h_nextn, embd_nextn_out, 0, n_rows*n_embd*sizeof(float));
+                lane_outputs.push_back({ backend_h, t_h_nextn, embd_nextn_out, n_rows*n_embd*sizeof(float) });
                 extract_all_idxs = extract_all_idxs || !masked;
             }
         }
@@ -2799,9 +2896,18 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
             copy_tensor_async_rows(res->t_candidates,     sampling.candidates, stride, n_outputs_prev, sched.get(), &sampling.candidates_count);
         }
 
+        // with lanes the reads wait until the next ubatch is launched: a copy that waits for this ubatch would hold up the
+        // upload of the inputs of the next one, see ggml_cuda_ar_send_kernel
+        if (!lanes) {
+            lane_read_outputs();
+        }
+
         n_outputs_prev += n_outputs;
         n_tokens_prev  += ubatch.n_tokens;
     } while (mctx->next());
+
+    lane_read_outputs();
+    lane_switch(0);
 
     if (layer_inp_dev && ev_layer_inp_written) {
         ggml_backend_event_record(ev_layer_inp_written.get(), layer_inp_backend);
@@ -3537,10 +3643,10 @@ llm_graph_cb llama_context::graph_get_cb() const {
         if (ubatch.n_tokens < 32 || full_offload) {
             if (il != -1 && (strcmp(name, "norm") == 0 || strcmp(name, "l_last") == 0)) {
                 const auto & dev_layer = model.dev_layer(il);
-                for (const auto & backend : backends) {
-                    if (ggml_backend_get_device(backend.get()) == dev_layer) {
-                        if (ggml_backend_supports_op(backend.get(), cur)) {
-                            ggml_backend_sched_set_tensor_backend(sched.get(), cur, backend.get());
+                for (ggml_backend_t backend : backend_ptrs) { // of the active lane
+                    if (ggml_backend_get_device(backend) == dev_layer) {
+                        if (ggml_backend_supports_op(backend, cur)) {
+                            ggml_backend_sched_set_tensor_backend(sched.get(), cur, backend);
                         }
                     }
                 }
@@ -4513,6 +4619,12 @@ llama_memory_breakdown llama_context::memory_breakdown() const {
             ggml_backend_t             backend = backend_ptr.get();
             ggml_backend_buffer_type_t buft    = ggml_backend_sched_get_buffer_type(sched.get(), backend);
             ret[buft].compute += ggml_backend_sched_get_buffer_size(sched.get(), backend);
+        }
+        if (lane_other.sched) {
+            for (ggml_backend_t backend : lane_other.backend_ptrs) {
+                ggml_backend_buffer_type_t buft = ggml_backend_sched_get_buffer_type(lane_other.sched.get(), backend);
+                ret[buft].compute += ggml_backend_sched_get_buffer_size(lane_other.sched.get(), backend);
+            }
         }
     }
     return ret;
