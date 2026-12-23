@@ -686,6 +686,40 @@ static bool ggml_cuda_fa_mma_q512_native(const int cc, const ggml_tensor * dst) 
     return ggml_cuda_flash_attn_ext_mma_f16_get_ncols2(cc, dst) == 8;
 }
 
+// The same for head size 256 (Gemma 4 sliding window layers), q8_0 K/V, a GQA ratio of 2 and 3 or 4 Q columns (MTP verification):
+// the vec kernel already reads q8_0 in place for fewer columns. GGML_CUDA_FA_MMA_Q256=0 disables it.
+static bool ggml_cuda_fa_mma_q256_native(const int cc, const ggml_tensor * dst) {
+    static const bool enabled = [] {
+        const char * env = getenv("GGML_CUDA_FA_MMA_Q256");
+        return env == nullptr || atoi(env) != 0;
+    }();
+    const ggml_tensor * Q = dst->src[0];
+    const ggml_tensor * K = dst->src[1];
+    const ggml_tensor * V = dst->src[2];
+
+    if (!enabled || !GGML_CUDA_CC_IS_NVIDIA(cc) || !ampere_mma_available(cc) || dst->src[5] != nullptr) {
+        return false;
+    }
+    if (K->ne[0] != 256 || V->ne[0] != 256 || K->type != GGML_TYPE_Q8_0 || V->type != GGML_TYPE_Q8_0) {
+        return false;
+    }
+    if (Q->ne[1] < 3 || Q->ne[1] > 4 || Q->ne[2] != 2*K->ne[2]) {
+        return false;
+    }
+    for (const ggml_tensor * t : {K, V}) {
+        if (t->nb[1] % ggml_type_size(t->type) != 0 || t->nb[2] % ggml_type_size(t->type) != 0) {
+            return false;
+        }
+    }
+    float logit_softcap = 0.0f;
+    memcpy(&logit_softcap, (const float *) dst->op_params + 2, sizeof(float));
+    return logit_softcap == 0.0f && ggml_cuda_flash_attn_ext_mma_f16_get_ncols2(cc, dst) == 2;
+}
+
+static bool ggml_cuda_fa_mma_native(const int cc, const ggml_tensor * dst) {
+    return ggml_cuda_fa_mma_q512_native(cc, dst) || ggml_cuda_fa_mma_q256_native(cc, dst);
+}
+
 template <ggml_type t>
 static void ggml_cuda_flash_attn_ext_mma_q512_native_case(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     const ggml_tensor * Q = dst->src[0];
@@ -716,6 +750,10 @@ static void ggml_cuda_flash_attn_ext_mma_f16(ggml_backend_cuda_context & ctx, gg
 
     if (ggml_cuda_fa_mma_q512_native(ggml_cuda_info().devices[ggml_cuda_get_device()].cc, dst)) {
         ggml_cuda_flash_attn_ext_mma_q512_native(ctx, dst);
+        return;
+    }
+    if (ggml_cuda_fa_mma_q256_native(ggml_cuda_info().devices[ggml_cuda_get_device()].cc, dst)) {
+        ggml_cuda_flash_attn_ext_mma_f16_case<256, 256, 4, 2, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0>(ctx, dst);
         return;
     }
 
@@ -1023,7 +1061,7 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
         return BEST_FATTN_KERNEL_TILE;
     }
 
-    if (ggml_cuda_fa_mma_q512_native(cc, dst)) {
+    if (ggml_cuda_fa_mma_native(cc, dst)) {
         return BEST_FATTN_KERNEL_MMA_F16;
     }
 
@@ -1168,7 +1206,7 @@ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * d
             need_f16_V = need_f16_K;
             break;
         case BEST_FATTN_KERNEL_MMA_F16:
-            need_f16_K = !ggml_cuda_fa_mma_q512_native(ggml_cuda_info().devices[device].cc, dst);
+            need_f16_K = !ggml_cuda_fa_mma_native(ggml_cuda_info().devices[device].cc, dst);
             need_f16_V = need_f16_K;
             break;
         case BEST_FATTN_KERNEL_VEC: {

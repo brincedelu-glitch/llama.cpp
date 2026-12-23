@@ -270,7 +270,18 @@ static constexpr __host__ __device__ fattn_mma_config ggml_cuda_fattn_mma_get_co
     return fattn_mma_config(32, 1, 0, 0, 0, 0, 0, false);
 }
 
+// Defined by the template instances for head size 256 that read q8_0 K/V in place, see ggml_cuda_fa_mma_q256_native in fattn.cu:
+// the rows are always loaded synchronously, so a single stage leaves enough shared memory for two blocks per SM.
+#ifdef GGML_CUDA_FATTN_MMA_Q256
+#define GGML_CUDA_FATTN_MMA_CONFIG_Q256 GGML_CUDA_FATTN_MMA_CONFIG_CASE(256, 256, 8, 128, 2, 64, 128, 128, 128, 1, true)
+#else
+#define GGML_CUDA_FATTN_MMA_CONFIG_Q256
+#endif // GGML_CUDA_FATTN_MMA_Q256
+
 static __host__ fattn_mma_config ggml_cuda_fattn_mma_get_config(const int DKQ, const int DV, const int ncols, const int cc) {
+    if (turing_mma_available(cc)) {
+        GGML_CUDA_FATTN_MMA_CONFIG_Q256;
+    }
     if (ampere_mma_available(cc)) {
         return ggml_cuda_fattn_mma_get_config_ampere(DKQ, DV, ncols);
     }
@@ -288,6 +299,7 @@ static __host__ fattn_mma_config ggml_cuda_fattn_mma_get_config(const int DKQ, c
 }
 
 static constexpr __device__ fattn_mma_config ggml_cuda_fattn_mma_get_config(const int DKQ, const int DV, const int ncols) {
+    GGML_CUDA_FATTN_MMA_CONFIG_Q256;
 #if defined(AMPERE_MMA_AVAILABLE)
     return ggml_cuda_fattn_mma_get_config_ampere(DKQ, DV, ncols);
 #elif defined(TURING_MMA_AVAILABLE)
@@ -2456,4 +2468,5 @@ extern DECL_FATTN_MMA_F16_CASE(512, 512, 1, 8, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0);
 extern DECL_FATTN_MMA_F16_CASE(512, 512, 2, 8, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0);
 extern DECL_FATTN_MMA_F16_CASE(512, 512, 4, 8, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0);
 extern DECL_FATTN_MMA_F16_CASE(512, 512, 8, 8, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0);
+extern DECL_FATTN_MMA_F16_CASE(256, 256, 4, 2, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0);
 #endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)

@@ -122,7 +122,7 @@ if (CUDAToolkit_FOUND)
     list(APPEND GGML_SOURCES_CUDA ${SRCS})
 
     ggml_cuda_fattn_instances(${CMAKE_CURRENT_SOURCE_DIR} SRCS)
-    file(GLOB   SRCS_Q512 "${CMAKE_CURRENT_SOURCE_DIR}/template-instances/fattn-mma-q512-instance-*.cu")
+    file(GLOB   SRCS_Q512 CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/template-instances/fattn-mma-q512-instance-*.cu")
     list(APPEND SRCS ${SRCS_Q512})
     if (GGML_CUDA_FA_GEMMA_ONLY)
         message(STATUS "FlashAttention: only head sizes 256 and 512 are compiled")
