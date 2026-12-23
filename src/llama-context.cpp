@@ -544,6 +544,9 @@ llama_context::llama_context(
                 if (atoi(env) > 1) {
                     lanes_min_tokens = atoi(env); // for tests with small models
                 }
+                if (const char * env_lead = getenv("LLAMA_SPLIT_LEAD")) {
+                    lane_lead = std::max(0, atoi(env_lead));
+                }
 
                 const bool full_offload = model.n_gpu_layers() > model.hparams.n_layer_all;
                 if (model.split_mode() == LLAMA_SPLIT_MODE_TENSOR && model.devices.size() == 1 && backends.size() == 1 && cparams.n_ubatch >= lanes_min_tokens &&
@@ -1001,6 +1004,16 @@ void llama_context::lane_switch(int lane) {
     // graph. After the other lane has computed, the views of this lane's previous graph may be gone, so the graph is
     // built and allocated again instead of reused.
     gf_res_prev_active = nullptr;
+}
+
+void llama_context::lanes_finish() {
+    if (!lanes) {
+        return;
+    }
+    ggml_backend_meta_lanes_hold(backends[0].get(), false, lane_lead);
+    lane_held = false;
+    ggml_backend_sched_synchronize(sched.get());
+    ggml_backend_sched_synchronize(lane_other.sched.get());
 }
 
 void llama_context::lane_read_outputs() {
@@ -2712,6 +2725,9 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         // large ubatches alternate between the lanes, also across calls
         if (lanes) {
             const bool large = ubatch.n_tokens >= lanes_min_tokens;
+            if (!large) {
+                lanes_finish();
+            }
             if (lane_active == (large ? lane_next : 0)) {
                 // the graph that holds these outputs is about to be replaced
                 lane_read_outputs();
@@ -2719,9 +2735,12 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
             if (large) {
                 lane_switch(lane_next);
                 lane_next ^= 1;
+
+                // a pair of ubatches is launched together: hold the first one if the next one is large too
+                lane_held = !lane_held && lane_lead > 0 && n_tokens_all - n_tokens_prev - ubatch.n_tokens >= lanes_min_tokens;
+                ggml_backend_meta_lanes_hold(backends[0].get(), lane_held, lane_lead);
             } else {
                 lane_switch(0);
-                ggml_backend_sched_synchronize(lane_other.sched.get());
             }
         }
 
@@ -2731,6 +2750,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         lane_read_outputs();
 
         if (!res) {
+            lanes_finish();
             lane_switch(0);
 
             // the last ubatch failed or was aborted -> remove all positions of that ubatch from the memory module
@@ -2906,6 +2926,9 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         n_tokens_prev  += ubatch.n_tokens;
     } while (mctx->next());
 
+    if (lane_held) {
+        lanes_finish();
+    }
     lane_read_outputs();
     lane_switch(0);
 

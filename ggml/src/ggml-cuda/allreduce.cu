@@ -223,7 +223,7 @@ static __global__ void ggml_cuda_ar_add_kernel(
     }
 }
 
-// LLAMA_SPLIT_OVERLAP, large reductions: the same work as ggml_cuda_ar_kernel in two kernels, so that no kernel waits for the
+// GGML_CUDA_AR_KERNELS_ONLY, large reductions (experiment, slower: a GPU runs no other kernel during these): the same work as ggml_cuda_ar_kernel in two kernels, so that no kernel waits for the
 // other GPU, it is the stream that waits, for an event. The copy engine is not used: with the WDDM driver a GPU has a single
 // queue of copies for all its streams, a copy that waits for an event holds up the copies of the other lane behind it.
 // The kernels of different streams do not hold up each other.
@@ -487,7 +487,7 @@ ggml_cuda_ar_pipeline * ggml_cuda_ar_pipeline_init(const int * devices, size_t n
     p->n_devices        = n_devices;
     // LLAMA_SPLIT_OVERLAP: two pipelines work at once, one per lane
     const bool overlap  = ggml_cuda_ar_env_u64("LLAMA_SPLIT_OVERLAP", 0) != 0;
-    p->kernels_only     = ggml_cuda_ar_env_u64("GGML_CUDA_AR_KERNELS_ONLY", overlap ? 1 : 0) != 0;
+    p->kernels_only     = ggml_cuda_ar_env_u64("GGML_CUDA_AR_KERNELS_ONLY", 0) != 0;
     p->kernel_blocks    = std::max<int>(1, (int) ggml_cuda_ar_env_u64("GGML_CUDA_AR_BLOCKS", GGML_CUDA_AR_KERNEL_BLOCKS));
     p->cpu_wait         = ggml_cuda_ar_env_u64("GGML_CUDA_AR_CPU_WAIT", overlap ? 0 : 1) != 0;
     // enough for a ubatch, a larger tensor is sent in several parts

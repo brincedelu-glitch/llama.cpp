@@ -14,6 +14,10 @@ extern "C" {
 // share intermediate buffers (one scheduler per lane). Returns false if a device has no events.
 GGML_API bool ggml_backend_meta_share_lanes(ggml_backend_t meta_backend_a, ggml_backend_t meta_backend_b);
 
+// With hold, a graph is only launched up to its first `lead` subgraphs. The rest is launched together with the next graph
+// of the other lane, subgraph by subgraph, or when its backend is synchronized.
+GGML_API void ggml_backend_meta_lanes_hold(ggml_backend_t meta_backend, bool hold, size_t lead);
+
 #ifdef __cplusplus
 }
 #endif

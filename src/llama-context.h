@@ -64,6 +64,9 @@ struct llama_context {
     // make a scheduler lane the active one (sched, gf_res_prev, backend_ptrs)
     void lane_switch(int lane);
 
+    // launch a held ubatch and wait for both lanes
+    void lanes_finish();
+
     // start the reads in lane_outputs
     void lane_read_outputs();
 
@@ -509,6 +512,8 @@ private:
     int              lane_next        = 1; // the lane of the next large ubatch
     bool             lanes            = false;
     uint32_t         lanes_min_tokens = 128; // smaller ubatches stay on lane 0
+    bool             lane_held        = false; // the last ubatch waits for the next one, to be launched with it
+    size_t           lane_lead        = 3;     // LLAMA_SPLIT_LEAD: subgraphs that the first ubatch of a pair is ahead, 0: no pairs
 
     // outputs of the last ubatch that are still to be read
     struct lane_output {
