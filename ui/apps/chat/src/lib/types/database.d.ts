@@ -154,6 +154,8 @@ export interface DatabaseMessage {
 	children: string[];
 	extra?: DatabaseMessageExtra[];
 	timings?: ChatMessageTimings;
+	/** How full the context was when this user message was written, sent along with its date and time */
+	contextMark?: { used: number; total: number };
 	model?: string;
 }
 

@@ -218,8 +218,13 @@
 	{/if}
 
 	{#if showAddButton}
-		<div class={['flex items-center gap-2', inline ? 'order-first' : 'mr-auto']}>
+		<div class={['flex items-center gap-2', inline ? 'order-first' : 'mr-auto max-md:gap-1']}>
 			<ChatFormActionsAdd />
+
+			<!-- on a phone the context gauge is a key of the form, between the + menu and the model -->
+			{#if deviceStore.isMobile && showModelControls && showModelSelector && showContextGauge.current}
+				<ChatFormContextGauge class="size-9" />
+			{/if}
 		</div>
 	{/if}
 
@@ -247,7 +252,7 @@
 				/>
 			{/if}
 
-			<!-- a phone shows the gauge pinned to the chat screen's top right instead -->
+			<!-- a phone shows the gauge beside the + menu instead -->
 			{#if (showContextGauge.current || contextStatsStore.activeModelId) && !deviceStore.isMobile}
 				<ChatFormContextGauge />
 			{/if}

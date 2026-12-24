@@ -19,6 +19,7 @@ import { DatabaseService } from '#lib/services/database.service.ts';
 import type { ChatProcessingStore } from '#lib/stores/chat/processing.svelte.ts';
 // direct imports between stores, not via the barrel, to avoid circular deps
 import { conversationsStore } from '#lib/stores/conversations/index.svelte.ts';
+import { modelsStore } from '#lib/stores/models/index.svelte.ts';
 import type {
 	ChatMessagePromptProgress,
 	ChatMessageTimings,
@@ -26,6 +27,7 @@ import type {
 	DatabaseMessageExtra,
 	ErrorDialogState
 } from '#lib/types/index.ts';
+import { contextMarkAfter } from '#lib/utils/context-mark.ts';
 import {
 	classifyContinueIntent,
 	filterByLeafNodeId,
@@ -378,6 +380,14 @@ export class ChatMessageFlows {
 						? JSON.parse(JSON.stringify(msg.extra))
 						: undefined;
 
+			const contextMark =
+				msg.role === MessageRole.USER
+					? contextMarkAfter(
+							conversationsStore.activeMessages.slice(0, idx),
+							modelsStore.activeContextSize
+						)
+					: undefined;
+
 			let messageIdForResponse: string;
 
 			const dbMsg = findMessageById(allMessages, msg.id);
@@ -387,6 +397,7 @@ export class ChatMessageFlows {
 				// No responses after this message - update in place instead of branching
 				const updates: Partial<DatabaseMessage> = {
 					content: newContent,
+					contextMark,
 					extra: extrasToUse,
 					timestamp: Date.now()
 				};
@@ -404,6 +415,7 @@ export class ChatMessageFlows {
 					{
 						children: [],
 						content: newContent,
+						contextMark,
 						convId: msg.convId,
 						extra: extrasToUse,
 						model: msg.model,

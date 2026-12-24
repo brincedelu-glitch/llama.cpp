@@ -50,6 +50,7 @@ import type {
 import { isAbortError } from '#lib/utils/abort.ts';
 import { ApiError } from '#lib/utils/api-fetch.ts';
 import { getAuthHeaders, getJsonHeaders } from '#lib/utils/api-headers.ts';
+import { type ContextMark, formatContextMark } from '#lib/utils/context-mark.ts';
 import { formatAttachmentText } from '#lib/utils/formatters.ts';
 import {
 	audioContentPart,
@@ -79,7 +80,12 @@ interface ResumableStreamState {
 function streamStorageKey(conversationId: string): string {
 	return STREAM_RESUME_LOCALSTORAGE_KEY_PREFIX + conversationId;
 }
-function withTimeMarker(text: string, timestamp?: number, role?: string): string {
+function withTimeMarker(
+	text: string,
+	timestamp?: number,
+	role?: string,
+	contextMark?: ContextMark
+): string {
 	if (role !== MessageRole.USER || !timestamp) return text;
 
 	const d = new Date(timestamp);
@@ -94,7 +100,9 @@ function withTimeMarker(text: string, timestamp?: number, role?: string): string
 		minute: '2-digit'
 	});
 
-	return `[${date}, ${time}] ${text}`;
+	const context = contextMark ? ` · ${formatContextMark(contextMark)}` : '';
+
+	return `[${date}, ${time}${context}] ${text}`;
 }
 export class ChatService {
 	// Per-chunk localStorage writes are throttled to at most one per
@@ -218,7 +226,12 @@ export class ChatService {
 
 		if (!message.extra || message.extra.length === 0) {
 			const result: ApiChatMessageData = {
-				content: withTimeMarker(message.content, message.timestamp, message.role),
+				content: withTimeMarker(
+					message.content,
+					message.timestamp,
+					message.role,
+					message.contextMark
+				),
 				role: message.role as MessageRole
 			};
 
@@ -299,7 +312,12 @@ export class ChatService {
 
 		if (message.content) {
 			contentParts.push({
-				text: withTimeMarker(message.content, message.timestamp, message.role),
+				text: withTimeMarker(
+					message.content,
+					message.timestamp,
+					message.role,
+					message.contextMark
+				),
 				type: ContentPartType.TEXT
 			});
 		}

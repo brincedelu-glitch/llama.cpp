@@ -518,6 +518,68 @@
 		inputRef?.focus();
 	}
 
+	/** Room for the edit's Cancel row under its card on a phone, and how long its keyboard may take to open. */
+	const EDIT_GAP_PX = 56;
+	const KEYBOARD_OPEN_MS = 1500;
+
+	/** Puts the cursor after the last character and shows it, on a phone too: an edit starts there. */
+	export function focusAtEnd() {
+		inputRef?.setCaretOffset(value.length);
+		scrollInputToEnd();
+
+		if (deviceStore.isMobile) {
+			keepEndInView();
+		} else {
+			cardEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+		}
+	}
+
+	function scrollInputToEnd() {
+		const scroller = cardEl?.querySelector('.cm-scroller');
+
+		if (scroller) scroller.scrollTop = scroller.scrollHeight;
+	}
+
+	/**
+	 * A phone's keyboard opens over the page after the focus, and lifts the chat's own form with it:
+	 * the end of the edited text stays right above both.
+	 */
+	function keepEndInView() {
+		const viewport = window.visualViewport;
+
+		const place = () => {
+			const card = cardEl?.getBoundingClientRect();
+
+			if (!card) return;
+
+			// the keyboard takes height from the card too
+			scrollInputToEnd();
+
+			const screenBottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+			const chatForm = document.querySelector('.chat-screen-form-wrapper');
+			const bottom = Math.min(
+				screenBottom,
+				chatForm?.getBoundingClientRect().top || screenBottom
+			);
+
+			window.scrollBy({ behavior: 'instant', top: card.bottom + EDIT_GAP_PX - bottom });
+		};
+
+		const placeSoon = () => requestAnimationFrame(place);
+
+		// reports the card's size once at first, then as it eases to the room it has left
+		const observer = new ResizeObserver(placeSoon);
+
+		if (cardEl) observer.observe(cardEl);
+
+		viewport?.addEventListener('resize', placeSoon);
+
+		setTimeout(() => {
+			observer.disconnect();
+			viewport?.removeEventListener('resize', placeSoon);
+		}, KEYBOARD_OPEN_MS);
+	}
+
 	export function openWorkingDirectoryPicker() {
 		pickers.handleWorkingDirectoryOpen();
 	}
@@ -1084,7 +1146,8 @@
 		</div>
 	</div>
 
-	{#if deviceStore.isMobile}
+	<!-- one drawer on the page: a message's edit form has no gauge -->
+	{#if deviceStore.isMobile && isModelSelectorShown}
 		<ContextGaugeDrawer />
 	{/if}
 

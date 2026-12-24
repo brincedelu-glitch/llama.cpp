@@ -53,6 +53,7 @@ import type {
 	DatabaseMessageExtra,
 	ErrorDialogState
 } from '#lib/types/index.ts';
+import { contextMarkAfter } from '#lib/utils/context-mark.ts';
 import {
 	canCompactMessages,
 	compactionCut,
@@ -171,10 +172,17 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			}
 		} else parentId = parent;
 
+		// only what the user writes at the end of the conversation carries the context usage
+		const contextMark =
+			role === MessageRole.USER && type === MessageType.TEXT && !isSynthetic && parent === '-1'
+				? contextMarkAfter(conversationsStore.activeMessages, modelsStore.activeContextSize)
+				: undefined;
+
 		const message = await DatabaseService.createMessageBranch(
 			{
 				children: [],
 				content,
+				contextMark,
 				convId: activeConv.id,
 				extra: extras,
 				isSynthetic,

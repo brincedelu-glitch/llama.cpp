@@ -7,8 +7,28 @@
 	import { KeyboardKey, MessageRole } from '#lib/enums/index.ts';
 	import { chatStore } from '#lib/stores/index.ts';
 	import { processFilesToChatUploaded } from '#lib/utils/browser-only.ts';
+	import { onMount } from 'svelte';
 
 	const editCtx = getChatMessageEditContext();
+
+	/** By then the menu the edit was picked in has closed and given its focus back. */
+	const MENU_CLOSED_MS = 350;
+
+	let formRef: ChatForm | undefined = $state();
+	let rootEl: HTMLDivElement | undefined = $state();
+
+	// writing goes on at the end of the message
+	onMount(() => {
+		const first = setTimeout(() => formRef?.focusAtEnd(), 0);
+		const again = setTimeout(() => {
+			if (!rootEl?.contains(document.activeElement)) formRef?.focusAtEnd();
+		}, MENU_CLOSED_MS);
+
+		return () => {
+			clearTimeout(first);
+			clearTimeout(again);
+		};
+	});
 
 	let saveWithoutRegenerate = $state(false);
 	let showDiscardDialog = $state(false);
@@ -100,8 +120,9 @@
 
 <svelte:window onkeydown={handleGlobalKeydown} />
 
-<div class="relative w-full max-w-4/5">
+<div bind:this={rootEl} class="relative w-full max-w-4/5">
 	<ChatForm
+		bind:this={formRef}
 		bind:uploadedFiles={editCtx.editedUploadedFiles}
 		attachments={editCtx.editedExtras}
 		onAttachmentRemove={handleAttachmentRemove}

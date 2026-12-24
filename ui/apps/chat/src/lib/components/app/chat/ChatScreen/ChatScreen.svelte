@@ -4,7 +4,6 @@
 	import ChatScreenGreeting from './ChatScreenGreeting.svelte';
 	import ChatScreenMobileHeader from './ChatScreenMobileHeader.svelte';
 	import {
-		ChatFormContextGauge,
 		ChatMessages,
 		ChatScreenDeepLinkPrompt,
 		ChatScreenDragOverlay,
@@ -30,7 +29,6 @@
 	import { useChatScreenActiveModel } from '#lib/hooks/use-chat-screen-active-model.svelte.ts';
 	import { useChatScreenDragAndDrop } from '#lib/hooks/use-chat-screen-drag-and-drop.svelte.ts';
 	import { useChatScreenFileUpload } from '#lib/hooks/use-chat-screen-file-upload.svelte.ts';
-	import { useShowContextGauge } from '#lib/hooks/use-context-gauge.svelte.ts';
 	import { useKeyboardShortcuts } from '#lib/hooks/use-keyboard-shortcuts.svelte.ts';
 	import { createStickToBottom } from '#lib/hooks/use-stick-to-bottom.svelte.ts';
 	import {
@@ -95,7 +93,6 @@
 	// The page is the scroller: it follows new content while the reader sits at
 	// the bottom, and otherwise leaves their position alone.
 	const stick = createStickToBottom();
-	const showContextGauge = useShowContextGauge();
 	let stickPin: HTMLDivElement | undefined = $state();
 	const activeModel = useChatScreenActiveModel();
 	const fileUpload = useChatScreenFileUpload({
@@ -355,19 +352,8 @@
 	ondrop={dragAndDrop.dragHandlers.drop}
 	role="main"
 >
-	<!-- a phone pins the gauge to the top right, across from the menu toggle; like the toggle,
-		     it steps aside while the expanded chat form covers the screen and its collapse key -->
-	{#if deviceStore.isMobile && showContextGauge.current && !uiStore.isComposerExpanded}
-		<div transition:fade={{ duration: CHAT_FORM_CHROME_FADE_MS }}>
-			<ChatFormContextGauge
-				class="sidebar-reveal-pin-top fixed top-(--corner-control-top) right-4 z-20"
-				corner
-			/>
-		</div>
-	{/if}
-
-	<!-- a phone's chat shows its title and working directory between the corner keys; a new
-		     chat has neither yet, and offers the directory in the + menu instead. Like the keys,
+	<!-- a phone's chat shows its title and working directory at the top; a new
+		     chat has neither yet, and offers the directory in the + menu instead. Like the menu key,
 		     it steps aside while the expanded chat form covers the screen -->
 	{#if deviceStore.isMobile && page.params.id && !uiStore.isComposerExpanded}
 		<div transition:fade={{ duration: CHAT_FORM_CHROME_FADE_MS }}>
