@@ -146,6 +146,13 @@ export function createDictation(options: DictationOptions) {
 			if (!dictated.isEmpty) options.setCaretOffset(dictated.end);
 		},
 
+		/** Ends the dictation with the field as it is, the caret included. */
+		release() {
+			generation++;
+			span = null;
+			changed();
+		},
+
 		/** The live text is still being replaced by a pass over the whole recording. */
 		get refining() {
 			return refining !== null;

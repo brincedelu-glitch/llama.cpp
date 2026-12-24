@@ -1,0 +1,71 @@
+/** The browser's own speech recognition, as far as dictation uses it; TypeScript has no types for it. */
+export interface BrowserSpeechRecognition extends EventTarget {
+	continuous: boolean;
+	interimResults: boolean;
+	lang: string;
+	/** Recognise on this computer only; absent from browsers that always use their online service */
+	processLocally?: boolean;
+	onend: (() => void) | null;
+	onerror: ((event: { error: string }) => void) | null;
+	onresult: ((event: { results: SpeechResults }) => void) | null;
+	abort(): void;
+	start(): void;
+	stop(): void;
+}
+
+export type SpeechResults = ArrayLike<ArrayLike<{ transcript: string }>>;
+
+type LocalAvailability = 'available' | 'downloadable' | 'downloading' | 'unavailable';
+
+export interface BrowserSpeechRecognitionClass {
+	new (): BrowserSpeechRecognition;
+	available?(options: { langs: string[]; processLocally: boolean }): Promise<LocalAvailability>;
+	install?(options: { langs: string[]; processLocally: boolean }): Promise<boolean>;
+}
+
+export function browserSpeechRecognition(): BrowserSpeechRecognitionClass | null {
+	if (typeof window === 'undefined') return null;
+
+	const scope = window as unknown as Record<string, BrowserSpeechRecognitionClass | undefined>;
+
+	return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null;
+}
+
+/** Regions for the languages given without one: recognition wants a full tag such as fr-FR. */
+const LANGUAGE_REGIONS: Record<string, string> = {
+	de: 'de-DE',
+	en: 'en-US',
+	es: 'es-ES',
+	fr: 'fr-FR',
+	it: 'it-IT',
+	ja: 'ja-JP',
+	ko: 'ko-KR',
+	pt: 'pt-PT',
+	zh: 'zh-CN'
+};
+
+/** The language to listen for: the one set for transcription, or else the browser's. */
+export function speechLanguage(setting: unknown, browserLanguage: string): string {
+	const tag = String(setting ?? '').trim() || browserLanguage || 'en';
+
+	return LANGUAGE_REGIONS[tag.toLowerCase()] ?? tag;
+}
+
+/** Languages written without spaces between words. */
+const UNSPACED_LANGUAGE = /^(ja|zh|th)\b/i;
+
+/** Puts pieces of recognised speech together, with a space where the language has them. */
+export function joinSpeech(pieces: string[], lang: string): string {
+	return pieces
+		.map((piece) => piece.trim())
+		.filter(Boolean)
+		.join(UNSPACED_LANGUAGE.test(lang) ? '' : ' ');
+}
+
+/** The text of a recognition session so far, its last words still open to change. */
+export function speechText(results: SpeechResults, lang: string): string {
+	return joinSpeech(
+		Array.from(results, (result) => result[0]?.transcript ?? ''),
+		lang
+	);
+}

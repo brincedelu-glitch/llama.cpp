@@ -501,6 +501,13 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 				type: SettingsFieldType.INPUT
 			},
 			{
+				defaultValue: false,
+				help: "For the message input's microphone when no model here hears you. Off, the browser recognises your speech on this computer. On, it uses its online service, which knows more languages but gets your voice.",
+				key: SETTINGS_KEYS.DICTATION_ONLINE,
+				label: 'Online dictation',
+				type: SettingsFieldType.CHECKBOX
+			},
+			{
 				defaultValue: 'browser',
 				help: 'Browser voices need nothing extra. The Supertonic option speaks through your local Supertonic server (start_servers.bat), with a steadier voice.',
 				key: SETTINGS_KEYS.TTS_ENGINE,

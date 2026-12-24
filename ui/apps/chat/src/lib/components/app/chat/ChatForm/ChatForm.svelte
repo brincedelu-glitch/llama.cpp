@@ -48,6 +48,7 @@
 	import { type ComposerHandle, extensions } from '#lib/extensions/index.ts';
 	import { useChatFormExpansion } from '#lib/hooks/use-chat-form-expansion.svelte.ts';
 	import { useChatFormPickers } from '#lib/hooks/use-chat-form-pickers.svelte.ts';
+	import { useBrowserDictation } from '#lib/hooks/use-browser-dictation.svelte.ts';
 	import {
 		useChatFormVoice,
 		type VoiceRecorderLike
@@ -337,6 +338,32 @@
 			onValueChange?.(next);
 		}
 	});
+
+	const dictation = useBrowserDictation({
+		getCaretOffset: () => inputRef?.getCaretOffset() ?? value.length,
+		getValue: () => value,
+		setCaretOffset: (offset) => inputRef?.setCaretOffset(offset),
+		setValue: (next) => {
+			value = next;
+			onValueChange?.(next);
+		}
+	});
+	// a phone's keyboard has its own dictation, and a model that hears has its own microphone
+	let showDictation = $derived(
+		dictation.isSupported && !deviceStore.isMobile && !voice.showButton
+	);
+
+	function handleDictationClick() {
+		if (micUnavailableReason) {
+			toast.error(micUnavailableReason);
+
+			return;
+		}
+
+		dictation.toggle();
+		// back to the text, so Enter sends the message instead of pressing the button again
+		inputRef?.setCaretOffset(inputRef.getCaretOffset());
+	}
 
 	async function handleWorkingDirectoryChange(newDir: string | null) {
 		// Committing a directory consumes the `/cwd` line and keeps the message below it; the
@@ -879,6 +906,7 @@
 			if (!canSubmit || disabled || hasLoadingAttachments) return;
 		}
 
+		dictation.end();
 		onSubmit?.();
 	}
 
@@ -899,6 +927,13 @@
 		if (voice.isActive) {
 			event.preventDefault();
 			voice.cancel();
+
+			return;
+		}
+
+		if (dictation.isActive) {
+			event.preventDefault();
+			dictation.stop();
 
 			return;
 		}
@@ -1058,6 +1093,7 @@
 					expanded={isExpanded}
 					onInput={() => {
 						voice.handleUserInput();
+						dictation.edited();
 						pickers.handleInput();
 						onValueChange?.(value);
 					}}
@@ -1107,6 +1143,13 @@
 							bind:this={chatFormActionsRef}
 							canSend={canSubmit}
 							class={isSingleRow ? undefined : 'px-3'}
+							dictation={showDictation
+								? {
+										isActive: dictation.isActive,
+										isStarting: dictation.isStarting,
+										onClick: handleDictationClick
+									}
+								: undefined}
 							{disabled}
 							inline={isSingleRow}
 							isLoading={isLoading && !systemMode}

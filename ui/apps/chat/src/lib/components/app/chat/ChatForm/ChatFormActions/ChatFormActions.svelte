@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ChatFormActionDictate from './ChatFormActionDictate.svelte';
 	import { Button } from '@ggml-org/llama-ui/ui/button';
 	import { LoaderCircle, SkipForward, Square, X } from '@lucide/svelte';
 	import {
@@ -33,6 +34,8 @@
 	interface Props {
 		canSend?: boolean;
 		class?: string;
+		/** Dictation by the browser, where no model hears; absent where it is not offered. */
+		dictation?: { isActive: boolean; isStarting: boolean; onClick: () => void };
 		disabled?: boolean;
 		/** Lay the actions out in the row around them, the add button first, the rest last. */
 		inline?: boolean;
@@ -78,6 +81,7 @@
 	let {
 		canSend = false,
 		class: className = '',
+		dictation,
 		disabled = false,
 		inline = false,
 		isLoading = false,
@@ -305,6 +309,15 @@
 
 	{#if showRecord && !showStop}
 		{@render record(false)}
+	{/if}
+
+	{#if dictation}
+		<ChatFormActionDictate
+			{disabled}
+			isActive={dictation.isActive}
+			isStarting={dictation.isStarting}
+			onClick={dictation.onClick}
+		/>
 	{/if}
 
 	{#if showStop}

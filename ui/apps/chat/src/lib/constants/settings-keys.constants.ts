@@ -88,6 +88,7 @@ export const SETTINGS_KEYS = {
 	TOP_P: 'top_p',
 	TYP_P: 'typ_p',
 	// Voice
+	DICTATION_ONLINE: 'dictationOnline',
 	VOICE_AUTO_GAIN: 'voiceAutoGain',
 	TTS_ENGINE: 'ttsEngine',
 	TTS_LANG: 'ttsLang',
