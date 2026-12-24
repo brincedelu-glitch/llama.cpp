@@ -46,6 +46,9 @@ interface EndedTask {
 }
 
 class TaskWakeStore {
+	/** Goes up as the model is woken: the chat screen brings the reader to the new messages. */
+	wakes = $state(0);
+
 	private queue = $state.raw<EndedTask[]>([]);
 	private sending = $state(false);
 	// the task could not be told now: it stays in the queue
@@ -153,6 +156,7 @@ class TaskWakeStore {
 			}
 
 			this.woken = conversationId;
+			this.wakes++;
 
 			const seconds = endedAt === null ? null : endedAt / 1000 - task.started_at;
 

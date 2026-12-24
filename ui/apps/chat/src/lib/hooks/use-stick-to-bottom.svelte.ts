@@ -257,6 +257,13 @@ export class StickToBottom {
 		this.startGlide();
 	}
 
+	/** Whether the reader is following, or less than a screen above the end. */
+	isNearBottom(): boolean {
+		const el = this.container;
+
+		return !el || this.stick || this.distanceFromBottom(el) < this.shownHeight(el);
+	}
+
 	/** Reader scrolls are the only thing that re-arms or stops following. */
 	handleScroll(): void {
 		this.measure();

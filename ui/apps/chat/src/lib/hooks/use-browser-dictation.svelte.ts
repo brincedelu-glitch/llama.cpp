@@ -14,9 +14,11 @@ import {
 	browserSpeechRecognition,
 	type BrowserSpeechRecognitionClass,
 	joinSpeech,
+	type LocalSpeechOptions,
 	speechLanguage,
 	speechText
 } from '#lib/utils/browser-speech.ts';
+import { punctuateSpeech } from '#lib/utils/spoken-punctuation.ts';
 import { onDestroy } from 'svelte';
 import { toast } from 'svelte-sonner';
 
@@ -50,13 +52,35 @@ export function useBrowserDictation(target: DictationTarget) {
 	let heard: string[] = [];
 	let current = '';
 	let lang = '';
+	let quality: LocalSpeechOptions['quality'];
+	// the message before the dictated text, to tell whether that starts a sentence
+	let before = '';
+	// where the caret was left by the last words written; elsewhere, the user has put it there
+	let caret = -1;
 	// bumped when a dictation ends, so what is still on its way is dropped
 	let run = 0;
 	let finishTimer: ReturnType<typeof setTimeout> | undefined;
 
-	/** Whether it can listen on this computer, downloading the language pack if need be. */
+	/** Whether it can listen on this computer, in the best quality there is. */
 	async function prepareLocal(Speech: BrowserSpeechRecognitionClass): Promise<boolean> {
-		const options = { langs: [lang], processLocally: true };
+		const options: LocalSpeechOptions = { langs: [lang], processLocally: true };
+
+		if (await prepareQuality(Speech, { ...options, quality: 'dictation' })) {
+			quality = 'dictation';
+
+			return true;
+		}
+
+		quality = undefined;
+
+		return prepareQuality(Speech, options);
+	}
+
+	/** Downloads the language pack if need be. */
+	async function prepareQuality(
+		Speech: BrowserSpeechRecognitionClass,
+		options: LocalSpeechOptions
+	): Promise<boolean> {
 
 		try {
 			const status = (await Speech.available?.(options)) ?? 'unavailable';
@@ -118,8 +142,22 @@ export function useBrowserDictation(target: DictationTarget) {
 		}
 
 		heard = [];
+		before = target.getValue().slice(0, target.getCaretOffset());
+		caret = target.getCaretOffset();
 		dictation.begin();
 		listen(Recognition, id, online, 0);
+	}
+
+	/** Writes what was heard so far; the caret goes along unless the user has moved it. */
+	function write(speech: string) {
+		const follows = target.getCaretOffset() === caret;
+
+		dictation.write(punctuateSpeech(speech, before, lang));
+
+		if (follows) {
+			caret = dictation.end;
+			target.setCaretOffset(caret);
+		}
 	}
 
 	/** One recognition session; another follows when the browser ends it on a silence. */
@@ -140,13 +178,17 @@ export function useBrowserDictation(target: DictationTarget) {
 		session.continuous = true;
 		session.interimResults = true;
 
-		if (!online) session.processLocally = true;
+		if (!online) {
+			session.processLocally = true;
+
+			if (quality && 'quality' in session) session.quality = quality;
+		}
 
 		session.onresult = ({ results }) => {
 			if (id !== run) return;
 
 			current = speechText(results, lang);
-			dictation.write(joinSpeech([...heard, current], lang));
+			write(joinSpeech([...heard, current], lang));
 		};
 		session.onerror = ({ error }) => {
 			// a silence, or the stop itself, is no failure

@@ -31,6 +31,7 @@
 	import { useChatScreenFileUpload } from '#lib/hooks/use-chat-screen-file-upload.svelte.ts';
 	import { useKeyboardShortcuts } from '#lib/hooks/use-keyboard-shortcuts.svelte.ts';
 	import { createStickToBottom } from '#lib/hooks/use-stick-to-bottom.svelte.ts';
+	import { taskWakeStore } from '#lib/stores/task-wake.svelte.ts';
 	import {
 		chatStore,
 		conversationsStore,
@@ -113,6 +114,32 @@
 			}
 		}
 	});
+
+	// the model woke up by itself: its messages are shown like the ones a send brings
+	let seenWakes = taskWakeStore.wakes;
+
+	$effect(() => {
+		if (taskWakeStore.wakes === seenWakes) return;
+
+		seenWakes = taskWakeStore.wakes;
+
+		if (document.hidden) return;
+
+		untrack(() => {
+			if (stick.isNearBottom()) stick.glideToBottom();
+		});
+	});
+
+	/** A hidden page lays nothing out, so what came meanwhile was not followed. */
+	let wasNearBottom = false;
+
+	function handleVisibilityChange() {
+		if (document.hidden) {
+			wasNearBottom = stick.isNearBottom();
+		} else if (wasNearBottom) {
+			stick.glideToBottom();
+		}
+	}
 
 	async function handleDeleteConfirm() {
 		const conversation = conversationsStore.activeConversation;
@@ -333,6 +360,7 @@
 {/if}
 
 <svelte:window onkeydown={handleKeydown} onscroll={() => stick.handleScroll()} />
+<svelte:document onvisibilitychange={handleVisibilityChange} />
 
 <div
 	style:--chat-form-bottom-position={chatFormBottomPosition}

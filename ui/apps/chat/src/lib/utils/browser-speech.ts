@@ -5,6 +5,8 @@ export interface BrowserSpeechRecognition extends EventTarget {
 	lang: string;
 	/** Recognise on this computer only; absent from browsers that always use their online service */
 	processLocally?: boolean;
+	/** How demanding the speech is, where the browser tells one from another */
+	quality?: SpeechQuality;
 	onend: (() => void) | null;
 	onerror: ((event: { error: string }) => void) | null;
 	onresult: ((event: { results: SpeechResults }) => void) | null;
@@ -15,12 +17,22 @@ export interface BrowserSpeechRecognition extends EventTarget {
 
 export type SpeechResults = ArrayLike<ArrayLike<{ transcript: string }>>;
 
+type SpeechQuality = 'command' | 'conversation' | 'dictation';
+
+/** What to look for on this computer, or to download. */
+export interface LocalSpeechOptions {
+	langs: string[];
+	processLocally: boolean;
+	/** `command` by default, meant for a few words at a time */
+	quality?: SpeechQuality;
+}
+
 type LocalAvailability = 'available' | 'downloadable' | 'downloading' | 'unavailable';
 
 export interface BrowserSpeechRecognitionClass {
 	new (): BrowserSpeechRecognition;
-	available?(options: { langs: string[]; processLocally: boolean }): Promise<LocalAvailability>;
-	install?(options: { langs: string[]; processLocally: boolean }): Promise<boolean>;
+	available?(options: LocalSpeechOptions): Promise<LocalAvailability>;
+	install?(options: LocalSpeechOptions): Promise<boolean>;
 }
 
 export function browserSpeechRecognition(): BrowserSpeechRecognitionClass | null {
