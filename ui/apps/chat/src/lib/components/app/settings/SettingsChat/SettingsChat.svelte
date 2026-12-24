@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { attentionStore } from '#lib/stores/attention.svelte.ts';
 	import { DIVIDER_CLASS } from '@ggml-org/llama-ui/constants';
 	import { Button } from '@ggml-org/llama-ui/ui/button';
 	import { ChevronRight, RefreshCw } from '@lucide/svelte';
@@ -294,6 +295,13 @@
 		if (String(previous ?? '') === String(committed)) return;
 
 		settingsStore.updateConfig(key, committed);
+
+		// asked here, on the click: a browser asks for this only then
+		if (key === SETTINGS_KEYS.ALERT_NOTIFICATION && committed === true) {
+			void attentionStore.allowNotifications().then((allowed) => {
+				if (!allowed) toast.error(SETTINGS_SHEET_TEXT.NOTIFICATIONS_BLOCKED);
+			});
+		}
 		settingsReverts.record(key, previous);
 	}
 </script>

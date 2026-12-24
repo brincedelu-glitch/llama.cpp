@@ -102,6 +102,12 @@ export interface BackgroundTask {
 	/** unix seconds */
 	started_at: number;
 	status: BackgroundTaskStatus;
+	/** once it has ended */
+	exit_code?: number;
+	/** when the model wants to hear about it: on `exit`, on `progress` too, or `none` */
+	notify?: string;
+	/** how many bytes it has printed */
+	offset?: number;
 }
 
 /** One read of `GET /tools/tasks/output`: the task, and what it printed since the offset asked */

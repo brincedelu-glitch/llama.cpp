@@ -149,6 +149,15 @@ const SETTINGS_ADVANCED_LAYOUT: SettingsLayoutSection[] = [
 		groups: [
 			{ keys: [SETTINGS_KEYS.AGENTIC_MAX_TURNS], title: 'Agent loop' },
 			{
+				keys: [
+					SETTINGS_KEYS.TASK_WAKE,
+					SETTINGS_KEYS.TASK_WAKE_MAX,
+					SETTINGS_KEYS.ALERT_SOUND,
+					SETTINGS_KEYS.ALERT_NOTIFICATION
+				],
+				title: 'Wake and alerts'
+			},
+			{
 				isAdvanced: true,
 				keys: [SETTINGS_KEYS.MENTION_SEARCH_MAX_DEPTH],
 				title: 'File mentions'

@@ -8,6 +8,8 @@ export const SETTINGS_KEYS = {
 	AGENTIC_AUTO_COMPACT: 'agenticAutoCompact',
 	AGENTIC_AUTO_COMPACT_BUDGET_PERCENT: 'agenticAutoCompactBudgetPercent',
 	AGENTIC_MAX_TURNS: 'agenticMaxTurns',
+	ALERT_NOTIFICATION: 'alertNotification',
+	ALERT_SOUND: 'alertSound',
 	ALWAYS_SHOW_MESSAGE_STATS: 'alwaysShowMessageStats',
     ASSISTANT_AVATAR: 'assistantAvatarImage',
 	API_KEY: 'apiKey',
@@ -79,6 +81,8 @@ export const SETTINGS_KEYS = {
 	TEMPERATURE: 'temperature',
 	// General
 	THEME: 'theme',
+	TASK_WAKE: 'taskWake',
+	TASK_WAKE_MAX: 'taskWakeMax',
 	TITLE_GENERATION_PROMPT: 'titleGenerationPrompt',
 	TITLE_GENERATION_USE_FIRST_LINE: 'titleGenerationUseFirstLine',
 	TITLE_GENERATION_USE_LLM: 'titleGenerationUseLLM',

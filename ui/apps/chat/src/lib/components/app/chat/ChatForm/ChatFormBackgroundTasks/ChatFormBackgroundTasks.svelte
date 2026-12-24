@@ -16,12 +16,12 @@
 	import { backgroundTasksStore as store, conversationsStore } from '#lib/stores/index.ts';
 
 	// a hidden tab lets go of its event stream: a browser only opens a few connections to one
-	// server, across all of its tabs
+	// server, across all of its tabs. It keeps it while tasks run: the model wakes at their end
 	let hidden = $state(globalThis.document?.hidden ?? false);
 
 	// derived, so the stream is opened again only when one of the two really changes
 	const conversationId = $derived(conversationsStore.activeConversation?.id ?? '');
-	const follow = $derived(store.available && !hidden);
+	const follow = $derived(store.available && (!hidden || store.tasks.length > 0));
 
 	$effect(() => store.watch(conversationId, follow));
 

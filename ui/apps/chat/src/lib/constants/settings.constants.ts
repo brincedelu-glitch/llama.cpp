@@ -615,6 +615,35 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 				type: SettingsFieldType.INPUT
 			},
 			{
+				defaultValue: true,
+				help: 'When a command the model left in the background ends, send it the result so it goes on by itself. The page has to stay open.',
+				key: SETTINGS_KEYS.TASK_WAKE,
+				label: 'Wake the model when a background task ends',
+				type: SettingsFieldType.CHECKBOX
+			},
+			{
+				defaultValue: 20,
+				help: 'How many times in a row the model may be woken without a message from you, so it does not go on all night by mistake.',
+				isPositiveInteger: true,
+				key: SETTINGS_KEYS.TASK_WAKE_MAX,
+				label: 'Wakes in a row',
+				type: SettingsFieldType.INPUT
+			},
+			{
+				defaultValue: true,
+				help: 'A short sound when a woken model is done, and when any reply ends or a tool asks for permission while this page is out of sight. The tab title blinks too.',
+				key: SETTINGS_KEYS.ALERT_SOUND,
+				label: 'Chime when a reply is ready',
+				type: SettingsFieldType.CHECKBOX
+			},
+			{
+				defaultValue: false,
+				help: 'Also show a notification of the system. The browser asks for your permission, and only allows it over HTTPS or on localhost.',
+				key: SETTINGS_KEYS.ALERT_NOTIFICATION,
+				label: 'System notification',
+				type: SettingsFieldType.CHECKBOX
+			},
+			{
 				defaultValue: DEFAULT_MCP_CONFIG.requestTimeoutSeconds,
 				help: 'Timeout for individual MCP tool calls.',
 				isPositiveInteger: true,

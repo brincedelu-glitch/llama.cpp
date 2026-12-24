@@ -29,6 +29,12 @@ import { toast } from 'svelte-sonner';
 class BackgroundTasksStore {
 	dialogOpen = $state(false);
 
+	/**
+	 * Told each task of the followed conversation that has ended, again with every snapshot;
+	 * `live` when it was seen to end just now.
+	 */
+	onEnded: ((conversationId: string, task: BackgroundTask, live: boolean) => void) | null = null;
+
 	// a command still attached to the call that started it: its tool call, and the server's id of it
 	private attached = $state<Record<string, { conversationId: string; execId: number }>>({});
 
@@ -211,8 +217,11 @@ class BackgroundTasksStore {
 		if (task.status === BackgroundTaskStatus.RUNNING) {
 			this.byId[task.id] = task;
 		} else {
+			const live = task.id in this.byId;
+
 			delete this.byId[task.id];
 			delete this.logs[task.id];
+			this.onEnded?.(conversationId, task, live);
 		}
 	}
 

@@ -74,6 +74,7 @@ import {
 	timingsTokens,
 	toolActivityOf
 } from '#lib/utils/index.ts';
+import { parseTaskWake } from '#lib/utils/task-wake.ts';
 import { SvelteMap } from 'svelte/reactivity';
 
 class ChatStore implements ChatStreamHost, ChatFlowsHost {
@@ -174,7 +175,10 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 		// only what the user writes at the end of the conversation carries the context usage
 		const contextMark =
-			role === MessageRole.USER && type === MessageType.TEXT && !isSynthetic && parent === '-1'
+			role === MessageRole.USER &&
+			type === MessageType.TEXT &&
+			(!isSynthetic || parseTaskWake(content)) &&
+			parent === '-1'
 				? contextMarkAfter(conversationsStore.activeMessages, modelsStore.activeContextSize)
 				: undefined;
 
@@ -625,7 +629,7 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 		// repeated picks update it in place instead of stacking another row.
 		const last = conversationsStore.activeMessages[conversationsStore.activeMessages.length - 1];
 
-		if (last && last.role === MessageRole.USER && last.isSynthetic === true) {
+		if (last?.role === MessageRole.USER && last.isSynthetic === true && !parseTaskWake(last.content)) {
 			await DatabaseService.updateMessage(last.id, { content, isSynthetic: true });
 			conversationsStore.updateMessageAtIndex(conversationsStore.activeMessages.length - 1, {
 				content,
@@ -897,7 +901,9 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 				content,
 				MessageType.TEXT,
 				parentIdForUserMessage ?? '-1',
-				allExtras
+				allExtras,
+				// the end of a background task, sent in the user's place: see taskWakeStore
+				parseTaskWake(content) ? true : undefined
 			);
 
 			if (isNewConversation && content)

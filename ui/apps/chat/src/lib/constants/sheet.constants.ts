@@ -54,6 +54,7 @@ export const SETTINGS_SHEET_TEXT = {
 	CANCEL: 'Cancel',
 	CUSTOM_JSON_INVALID: 'Custom JSON is not valid JSON, so it was not saved',
 	DESCRIPTION: 'How the app looks, chats and talks to the server.',
+	NOTIFICATIONS_BLOCKED: 'The browser does not allow notifications on this page.',
 	MANAGE_MCP_SERVERS: 'Manage MCP servers',
 	MCP: 'MCP',
 	MODELS: 'Models',

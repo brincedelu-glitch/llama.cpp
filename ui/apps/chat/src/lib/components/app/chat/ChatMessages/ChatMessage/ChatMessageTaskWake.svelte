@@ -1,0 +1,35 @@
+<script lang="ts">
+	import { BellRing } from '@lucide/svelte';
+	import type { DatabaseMessage } from '#lib/types/index.ts';
+	import { parseTaskWake } from '#lib/utils/task-wake.ts';
+
+	interface Props {
+		class?: string;
+		message: DatabaseMessage;
+	}
+
+	let { class: className = '', message }: Props = $props();
+
+	let info = $derived(parseTaskWake(message.content));
+	let failed = $derived(info !== null && info.exitCode !== '0');
+</script>
+
+{#if info}
+	<!-- one line; opened, the text the model got -->
+	<details class="text-muted-foreground py-1.5 {className}" data-slot="task-wake">
+		<summary class="flex cursor-pointer list-none items-center gap-2">
+			<BellRing class="text-muted-foreground/60 size-icon-sm shrink-0" />
+
+			<span class="text-foreground/80 text-label shrink-0">Background task ended</span>
+
+			<span class="truncate text-body-sm" title={info.name}>{info.name}</span>
+
+			<span class={['shrink-0 text-body-sm', failed && 'text-fg-danger']}>
+				{[failed && `exit code ${info.exitCode}`, info.time].filter(Boolean).join(', ')}
+			</span>
+		</summary>
+
+		<pre
+			class="mt-2 max-h-80 overflow-auto rounded-lg bg-muted/40 p-3 text-caption whitespace-pre-wrap">{message.content}</pre>
+	</details>
+{/if}

@@ -4,6 +4,7 @@ import { groupsStore } from './groups.svelte';
 import { permissionsStore } from './permissions.svelte';
 import { settingsStore } from './settings/index.svelte';
 import { tabsStore } from './tabs.svelte';
+import { taskWakeStore } from './task-wake.svelte';
 import { toolsStore } from './tools.svelte';
 import { versionStore } from './version.svelte';
 import { BUILT_IN_EXTENSIONS } from '#lib/extensions/builtin.ts';
@@ -36,6 +37,7 @@ export function initStores(): Promise<void> {
 		settingsStore.initialize();
 		permissionsStore.initialize();
 		toolsStore.initialize();
+		taskWakeStore.start();
 
 		// extensions start once the settings they read are in place, without holding
 		// the app back: what they contribute shows up as it lands, and a flow waits for it
