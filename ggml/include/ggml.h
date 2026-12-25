@@ -2336,6 +2336,13 @@ extern "C" {
             struct ggml_tensor * a,
             int32_t              mask_offs);
 
+    // [experiment] k and v are the same rows of 512 values, and K = V except for the first 128 values, that RoPE turns while they are read:
+    // rope: F32 [1, 64 + n_rows], the bits of 64 frequencies as uint32_t in 2^-32 turns per position, then the position of each row of k
+    // value i < 64 of a row turns with the value 64 + i
+    GGML_API void ggml_flash_attn_ext_set_rope(
+            struct ggml_tensor * a,
+            struct ggml_tensor * rope);
+
     GGML_API void ggml_flash_attn_ext_set_sinks(
             struct ggml_tensor * a,
             struct ggml_tensor * sinks);

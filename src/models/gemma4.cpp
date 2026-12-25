@@ -1,9 +1,11 @@
 #include "models.h"
 #include "llama-impl.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 
 void llama_model_gemma4::load_arch_hparams(llama_model_loader & ml) {
     hparams.swa_type = LLAMA_SWA_TYPE_STANDARD;
@@ -165,21 +167,29 @@ static ggml_tensor * gemma4_view_2d_slice(ggml_context * ctx0, ggml_tensor * x, 
 // [experiment] LLAMA_KV_FUSE_SIM=q8_0|q4_0: simulate a KV cache that only stores V for the global layers, K = k_norm * V then RoPE.
 // V goes through the given type and back before both uses, so with an f16 cache the loss is the one of the fused cache.
 // With LLAMA_KV_FUSE_SIM_SPLIT=1, K goes through the type on its own (reference: same type, not fused).
+static ggml_type gemma4_kv_fuse_sim_type(const char * name) {
+    const char * env = getenv(name);
+    if (env == nullptr || env[0] == '\0') {
+        return GGML_TYPE_COUNT;
+    }
+    for (const ggml_type t : { GGML_TYPE_Q4_0, GGML_TYPE_Q5_0, GGML_TYPE_Q8_0, GGML_TYPE_F16 }) {
+        if (strcmp(env, ggml_type_name(t)) == 0) {
+            fprintf(stderr, "gemma4: simulating a fused KV cache, %s = %s\n", name, env); // the benches look for it, even with a quiet log
+            return t;
+        }
+    }
+    throw std::runtime_error(std::string(name) + ": use q4_0, q5_0, q8_0 or f16");
+}
+
 static ggml_type gemma4_kv_fuse_sim_type() {
-    static const ggml_type type = [] {
-        const char * env = getenv("LLAMA_KV_FUSE_SIM");
-        if (env == nullptr || env[0] == '\0') {
-            return GGML_TYPE_COUNT;
-        }
-        for (const ggml_type t : { GGML_TYPE_Q4_0, GGML_TYPE_Q5_0, GGML_TYPE_Q8_0, GGML_TYPE_F16 }) {
-            if (strcmp(env, ggml_type_name(t)) == 0) {
-                LLAMA_LOG_WARN("gemma4: simulating a fused KV cache in %s\n", env);
-                return t;
-            }
-        }
-        throw std::runtime_error("LLAMA_KV_FUSE_SIM: use q4_0, q5_0, q8_0 or f16");
-    }();
+    static const ggml_type type = gemma4_kv_fuse_sim_type("LLAMA_KV_FUSE_SIM");
     return type;
+}
+
+// LLAMA_KV_FUSE_SIM_TURNED: with LLAMA_KV_FUSE_SIM_ROT=2, type of the 128 values that RoPE turns, by default the one of the other values
+static ggml_type gemma4_kv_fuse_sim_turned() {
+    static const ggml_type type = gemma4_kv_fuse_sim_type("LLAMA_KV_FUSE_SIM_TURNED");
+    return type != GGML_TYPE_COUNT ? type : gemma4_kv_fuse_sim_type();
 }
 
 static bool gemma4_kv_fuse_sim_split() {
@@ -427,7 +437,7 @@ llama_model_gemma4::graph::graph(const llm_graph_params & params) :
                         Kcur = ggml_mul(ctx0, gemma4_kv_merge_rope_blocks(ctx0, Krot, Vrot), model.layers[il].attn_k_norm);
                         Vcur = Vrot;
                     } else {
-                        Vcur = gemma4_kv_merge_rope_blocks(ctx0, gemma4_kv_round_trip(ctx0, Vcur, fuse_type), Vrot);
+                        Vcur = gemma4_kv_merge_rope_blocks(ctx0, gemma4_kv_round_trip(ctx0, Vcur, gemma4_kv_fuse_sim_turned()), Vrot);
                         Kcur = ggml_mul(ctx0, Vcur, model.layers[il].attn_k_norm);
                     }
                 } else {

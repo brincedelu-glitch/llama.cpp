@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -618,6 +619,12 @@ std::string server_prompt_cache_disk_compat(const common_params & params, uint64
         for (const auto type : params.speculative.types) {
             compat_add(buf, (int32_t) type);
         }
+    }
+
+    // with LLAMA_KV_FUSE=2, the rows of K have the size of the usual ones, but not their content
+    const char * kv_fuse = getenv("LLAMA_KV_FUSE");
+    if (kv_fuse && atoi(kv_fuse) == 2) {
+        compat_add(buf, (uint32_t) 0x3245564b); // KVE2
     }
 
     for (const auto & lora : params.lora_adapters) {

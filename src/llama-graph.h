@@ -608,6 +608,12 @@ public:
     std::vector<ggml_tensor *> self_k_rot_swa;
     std::vector<ggml_tensor *> self_v_rot_swa;
 
+    // LLAMA_KV_FUSE=2: the frequencies and the positions of the new cells, and the cache tensors that got them
+    ggml_tensor * self_rope      = nullptr; // F32 [1, 64 + n_batch]
+    ggml_tensor * self_rope_idxs = nullptr; // I64 [64 + n_batch]
+    std::vector<uint32_t> rope_freqs;        // [64], in 2^-32 turns per position
+    std::map<ggml_tensor *, ggml_tensor *> rope_written;
+
     const llama_hparams hparams;
     const llama_cparams cparams;
 
@@ -1393,7 +1399,8 @@ struct llm_graph_context {
                   float   kq_scale,
                     int   il,
             ggml_tensor * k_scale = nullptr,
-            ggml_tensor * v_scale = nullptr) const;
+            ggml_tensor * v_scale = nullptr,
+            ggml_tensor * fused_rope = nullptr) const;
 
     llm_graph_input_attn_no_cache * build_attn_inp_no_cache() const;
 

@@ -248,6 +248,12 @@ public:
     // 0 if K and V are stored separately
     float get_fused_scale(int32_t il) const;
 
+    // LLAMA_KV_FUSE=2: the frequencies and positions that ggml_flash_attn_ext_set_rope needs, see kv_layer. nullptr otherwise
+    ggml_tensor * get_fused_rope(int32_t il) const;
+
+    // LLAMA_KV_FUSE=2: the first RoPE factors of the model
+    const std::vector<float> & get_fused_rope_factors() const;
+
     std::vector<ggml_tensor *> get_k_rot() const;
     std::vector<ggml_tensor *> get_v_rot() const;
 
@@ -307,9 +313,25 @@ private:
         // [experiment] LLAMA_KV_FUSE: != 0 if K = fused_scale*V, except for the RoPE of the K. Each head is then a single row in k:
         // [ K/fused_scale: values that RoPE turns | V: other values | V: values that RoPE turns ], and v == nullptr
         float fused_scale = 0.0f;
+
+        // [experiment] LLAMA_KV_FUSE=2: k holds V only, 512 values per head: [ V: values that RoPE turns, without Hadamard | V: other values ].
+        // K is turned while it is read. F32 [1, n_fused_freqs + kv_size]: frequencies, then the position of each cell.
+        // The graphs that store K and V write the frequencies and the new positions as well.
+        ggml_tensor * rope = nullptr;
     };
 
+    // one per layer, though they are all the same: with LLAMA_SPLIT_OVERLAP, a ubatch waits for the one before it to be done with
+    // the state tensors that it writes. A single tensor would make the first layer wait for the last one.
+    std::vector<ggml_tensor *> ropes;
+
+    std::vector<float> rope_factors; // [n_fused_freqs], the same for all the layers
+
+    // after the cells were restored from a state
+    void set_fused_rope_pos();
+
     bool v_trans = true;  // the value tensor is transposed
+
+    static constexpr uint32_t n_fused_freqs = 64;
 
     const uint32_t n_seq_max = 1;
     const uint32_t n_stream  = 1;
@@ -475,10 +497,19 @@ public:
 
     float get_fused_scale(int32_t il) const;
 
+    // LLAMA_KV_FUSE=2: the frequencies and positions that ggml_flash_attn_ext_set_rope needs, see kv_layer. nullptr otherwise
+    ggml_tensor * get_fused_rope(int32_t il) const;
+
+    // LLAMA_KV_FUSE=2: the first RoPE factors of the model
+    const std::vector<float> & get_fused_rope_factors() const;
+
     std::vector<ggml_tensor *> get_k_rot() const;
     std::vector<ggml_tensor *> get_v_rot() const;
 
     void set_input_k_idxs(ggml_tensor * dst, const llama_ubatch * ubatch) const;
+
+    // the cells of the tokens of the current ubatch, single stream only
+    std::vector<int64_t> get_cell_idxs() const;
     void set_input_v_idxs(ggml_tensor * dst, const llama_ubatch * ubatch) const;
 
     void set_input_k_shift   (ggml_tensor * dst) const;

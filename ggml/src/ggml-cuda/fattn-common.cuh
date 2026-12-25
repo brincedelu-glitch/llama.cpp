@@ -982,6 +982,7 @@ void launch_fattn(
 
     const ggml_tensor * mask    = dst->src[3];
     const ggml_tensor * sinks   = dst->src[4];
+    const ggml_tensor * rope    = dst->src[8];
     const ggml_tensor * kv_rows = dst->src[5];
 
     const bool bias_indexed = ggml_flash_attn_ext_bias_is_indexed(dst);
@@ -1288,7 +1289,7 @@ void launch_fattn(
         (const char *) K_data,
         (const char *) V_data,
         mask ? ((const half *) mask->data) : nullptr,
-        sinks ? ((const float *) sinks->data) : nullptr,
+        rope ? ((const float *) rope->data) : sinks ? ((const float *) sinks->data) : nullptr, // only the kernels that turn K read the first one
         KV_max.ptr,
         kv_rows ? (const int *) kv_rows->data : nullptr,
         !stream_k && parallel_blocks > 1 ? dst_tmp.ptr : (float *) KQV->data, dst_tmp_meta.ptr,

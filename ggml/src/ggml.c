@@ -5670,6 +5670,18 @@ void ggml_flash_attn_ext_set_mask_offs(
     ggml_set_op_params_i32(a, 5, mask_offs);
 }
 
+void ggml_flash_attn_ext_set_rope(
+        struct ggml_tensor * a,
+        struct ggml_tensor * rope) {
+    GGML_ASSERT(a->op == GGML_OP_FLASH_ATTN_EXT);
+    GGML_ASSERT(!a->src[4] && !a->src[6]);
+    GGML_ASSERT(a->src[1]->ne[0] == 512 && a->src[1]->ne[3] == 1);
+    GGML_ASSERT(ggml_are_same_shape(a->src[1], a->src[2]) && ggml_are_same_stride(a->src[1], a->src[2]) && a->src[1]->type == a->src[2]->type);
+    GGML_ASSERT(rope->type == GGML_TYPE_F32 && ggml_is_contiguous(rope) && rope->ne[0] == 1 && rope->ne[1] >= 64 + a->src[1]->ne[1]);
+
+    a->src[8] = rope;
+}
+
 void ggml_flash_attn_ext_set_sinks(
         struct ggml_tensor * a,
         struct ggml_tensor * sinks) {

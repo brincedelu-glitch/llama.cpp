@@ -902,6 +902,24 @@ bool llm_graph_input_attn_k_dsa_iswa::can_reuse(const llm_graph_params & params)
 }
 
 void llm_graph_input_attn_kv_iswa::set_input(const llama_ubatch * ubatch) {
+    if (self_rope && self_rope->buffer) {
+        // see ggml_flash_attn_ext_set_rope
+        const int64_t n_freqs = rope_freqs.size();
+        std::vector<float>   vals(self_rope->ne[1]);
+        std::vector<int64_t> idxs(self_rope->ne[1]);
+        memcpy(vals.data(), rope_freqs.data(), n_freqs*sizeof(float));
+        std::iota(idxs.begin(), idxs.begin() + n_freqs, 0);
+        const llama_kv_cache_context * base = mctx->get_base();
+        const std::vector<int64_t> cells = base->get_cell_idxs();
+        GGML_ASSERT(cells.size() == ubatch->n_tokens && vals.size() == n_freqs + cells.size());
+        for (size_t i = 0; i < cells.size(); ++i) {
+            vals[n_freqs + i] = (float) ubatch->pos[i];
+            idxs[n_freqs + i] = n_freqs + cells[i];
+        }
+        ggml_backend_tensor_set(self_rope,      vals.data(), 0, ggml_nbytes(self_rope));
+        ggml_backend_tensor_set(self_rope_idxs, idxs.data(), 0, ggml_nbytes(self_rope_idxs));
+    }
+
     // base tensors may not be allocated if there are no non-SWA attention layers
     if (self_k_idxs && self_k_idxs->buffer) {
         mctx->get_base()->set_input_k_idxs(self_k_idxs, ubatch);
@@ -930,6 +948,10 @@ bool llm_graph_input_attn_kv_iswa::can_reuse(const llm_graph_params & params) {
     this->mctx = mctx;
 
     bool res = true;
+
+    if (self_rope) {
+        res &= self_rope->ne[1] == 64 + params.ubatch.n_tokens;
+    }
 
     // base tensors may not be allocated if there are no non-SWA attention layers
     if (self_k_idxs && self_k_idxs->buffer) {
@@ -3275,7 +3297,8 @@ ggml_tensor * llm_graph_context::build_attn_mha(
                float   kq_scale,
                  int   il,
          ggml_tensor * k_scale,
-         ggml_tensor * v_scale) const {
+         ggml_tensor * v_scale,
+         ggml_tensor * fused_rope) const {
     const bool v_trans = v->nb[1] > v->nb[2];
 
     // split the batch into streams if needed
@@ -3325,6 +3348,9 @@ ggml_tensor * llm_graph_context::build_attn_mha(
 
         ggml_flash_attn_ext_set_bias(cur, bias, bias_idxs);
         ggml_flash_attn_ext_set_sinks(cur, sinks);
+        if (fused_rope) {
+            ggml_flash_attn_ext_set_rope(cur, fused_rope);
+        }
         GGML_ASSERT(n_kv_max >= 0 && n_kv_max <= INT32_MAX);
         ggml_flash_attn_ext_set_n_kv_max(cur, static_cast<int32_t>(n_kv_max));
         if (!kv_rows && kq_mask && kq_mask->ne[0] < k->ne[1]) {
@@ -3884,11 +3910,61 @@ static ggml_tensor * build_attn_iswa_impl(
     auto * k_rot = is_swa ? inp->self_k_rot_swa[il] : inp->self_k_rot[il];
     auto * v_rot = is_swa ? inp->self_v_rot_swa[il] : inp->self_v_rot[il];
 
+    ggml_tensor * fused_rope = is_swa ? inp->mctx->get_swa()->get_fused_rope(il) : inp->mctx->get_base()->get_fused_rope(il);
     const float fused_scale = is_swa ? inp->mctx->get_swa()->get_fused_scale(il) : inp->mctx->get_base()->get_fused_scale(il);
 
     if (fused_scale != 0.0f) {
         // the values that RoPE turns are [0, 64) and [256, 320): K = [turned | others] and V = [others | turned] overlap in the others
         GGML_ASSERT(q_cur->ne[0] == 512 && k_rot == nullptr && !cparams.training);
+    }
+    if (fused_rope) {
+        // LLAMA_KV_FUSE=2: K = V = [turned | others], without Hadamard for the turned values
+        if (!cparams.flash_attn) {
+            throw std::runtime_error("LLAMA_KV_FUSE=2 needs flash attention on a device that supports it");
+        }
+        const auto to_row = [&](ggml_tensor * x) {
+            ggml_tensor * others = build_head_parts(ctx0, x, {{64, 192}, {320, 192}});
+            if (v_rot) {
+                others = llama_mul_mat_hadamard(ctx0, others, v_rot);
+            }
+            return ggml_concat(ctx0, build_head_parts(ctx0, x, {{0, 64}, {256, 64}}), others, 0);
+        };
+        q_cur = to_row(q_cur);
+        if (k_cur) {
+            k_cur = to_row(v_cur);
+            v_cur = nullptr;
+
+            ggml_tensor *& written = inp->rope_written[fused_rope];
+            if (!written) {
+                if (!inp->self_rope) {
+                    const llama_rope_params rp = gctx.model.get_rope_params(cparams, il);
+                    if (rp.ext_factor != 0.0f || rp.attn_factor != 1.0f || rp.n_rot != 512) {
+                        throw std::runtime_error("LLAMA_KV_FUSE=2 does not support YaRN");
+                    }
+                    // rounded like the frequencies of ggml_rope_ext, that turns Q
+                    const std::vector<float> & factors = inp->mctx->get_base()->get_fused_rope_factors();
+                    const float theta_scale = powf(rp.freq_base, -2.0f/rp.n_rot);
+                    for (size_t i = 0; i < factors.size(); ++i) {
+                        const double freq = (double) powf(theta_scale, (float) i)/factors[i]*rp.freq_scale;
+                        inp->rope_freqs.push_back((uint32_t) llround(freq/(2.0*3.14159265358979323846)*4294967296.0));
+                    }
+                    inp->self_rope      = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, 1, 64 + gctx.n_tokens);
+                    inp->self_rope_idxs = ggml_new_tensor_1d(ctx0, GGML_TYPE_I64,    64 + gctx.n_tokens);
+                    ggml_set_input(inp->self_rope);
+                    ggml_set_input(inp->self_rope_idxs);
+                    ggml_set_name(inp->self_rope,      "attn_inp_fused_rope");
+                    ggml_set_name(inp->self_rope_idxs, "attn_inp_fused_rope_idxs");
+                }
+                written = ggml_set_rows(ctx0, fused_rope, inp->self_rope, inp->self_rope_idxs);
+            }
+        }
+        // a graph that only reads the cells of another cache (MTP) finds the positions already there
+        const auto it = inp->rope_written.find(fused_rope);
+        if (it != inp->rope_written.end()) {
+            fused_rope = it->second;
+        }
+        kq_scale *= fused_scale;
+    } else if (fused_scale != 0.0f) {
 
         q_cur = build_head_parts(ctx0, q_cur, {{0, 64}, {256, 64}, {64, 192}, {320, 192}});
         if (v_rot) {
@@ -3946,6 +4022,12 @@ static ggml_tensor * build_attn_iswa_impl(
         const auto & k_idxs = is_swa ? inp->get_k_idxs_swa() : inp->get_k_idxs();
 
         ggml_build_forward_expand(gf, mctx_cur->cpy_k(ctx0, k_cur, k_idxs, il));
+
+        if (fused_rope) {
+            // next to the K, after the nodes above: any earlier, the write could be on the other side of an AllReduce,
+            // and with LLAMA_SPLIT_OVERLAP the next ubatch would wait there for the attention of this one
+            ggml_build_forward_expand(gf, fused_rope);
+        }
     }
 
     if (store_kv && v_cur) {
@@ -3959,17 +4041,29 @@ static ggml_tensor * build_attn_iswa_impl(
     ggml_tensor * v = use_kv_cur ? v_cur : mctx_cur->get_v(ctx0, il);
 
     ggml_tensor * cur = gctx.build_attn_mha(q, k, v, kq_mask, kv_rows, bias, bias_idxs, sinks, v_mla, 0, kq_scale, il,
-            mctx_cur->get_k_scale(il), mctx_cur->get_v_scale(il));
+            mctx_cur->get_k_scale(il), mctx_cur->get_v_scale(il), fused_rope);
     gctx.cb(cur, "kqv_out", il);
 
-    if (fused_scale != 0.0f) {
+    if (fused_rope) {
+        const int64_t n_head = cur->ne[0]/512;
+        cur = ggml_reshape_3d(ctx0, cur, 512, n_head, cur->ne[1]);
+        ggml_tensor * turned = build_head_parts(ctx0, cur, {{0,   128}});
+        ggml_tensor * others = build_head_parts(ctx0, cur, {{128, 384}});
+        if (v_rot) {
+            others = llama_mul_mat_hadamard(ctx0, ggml_cont(ctx0, others), v_rot);
+        }
+        ggml_tensor * res = ggml_concat(ctx0, build_head_parts(ctx0, turned, {{0, 64}}), build_head_parts(ctx0, others, {{0, 192}}), 0);
+        res = ggml_concat(ctx0, res, build_head_parts(ctx0, turned, {{64,   64}}), 0);
+        res = ggml_concat(ctx0, res, build_head_parts(ctx0, others, {{192, 192}}), 0);
+        cur = ggml_reshape_2d(ctx0, res, 512*n_head, res->ne[2]);
+    } else if (fused_scale != 0.0f) {
         const int64_t n_head = cur->ne[0]/512;
         cur = ggml_reshape_3d(ctx0, cur, 512, n_head, cur->ne[1]);
         cur = build_head_parts(ctx0, cur, {{384, 64}, {0, 192}, {448, 64}, {192, 192}});
         cur = ggml_reshape_2d(ctx0, cur, 512*n_head, cur->ne[2]);
     }
 
-    if (v_rot) {
+    if (v_rot && !fused_rope) {
         cur = llama_mul_mat_hadamard(ctx0, cur, v_rot);
     }
 

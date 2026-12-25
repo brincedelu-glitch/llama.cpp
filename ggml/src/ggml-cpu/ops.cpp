@@ -9086,7 +9086,22 @@ static void ggml_compute_forward_flash_attn_ext_f16_one_chunk(
             float s; // KQ value
 
             const char * k_data = (const char *) k->data + (ik1*nbk1 + ik2*nbk2 + ik3*nbk3);
-            kq_vec_dot(DK, &s, 0, k_data, 0, Q_q, 0, 1);
+            if (dst->src[8]) {
+                // see ggml_flash_attn_ext_set_rope
+                const float    * pos  = (const float    *) dst->src[8]->data + 64;
+                const uint32_t * freq = (const uint32_t *) dst->src[8]->data;
+                v_to_float(k_data, V32, DK);
+                for (int i = 0; i < 64; ++i) {
+                    const float angle = float(int32_t(uint32_t(int32_t(pos[ik1]))*freq[i]))*1.4629180792671596e-9f; // 2*pi/2^32
+                    const float x = V32[i];
+                    const float y = V32[64 + i];
+                    V32[     i] = x*cosf(angle) - y*sinf(angle);
+                    V32[64 + i] = x*sinf(angle) + y*cosf(angle);
+                }
+                ggml_vec_dot_f32(DK, &s, 0, V32, 0, pq, 0, 1);
+            } else {
+                kq_vec_dot(DK, &s, 0, k_data, 0, Q_q, 0, 1);
+            }
 
             s = s*scale; // scale KQ value
 
@@ -9690,7 +9705,7 @@ static void ggml_compute_forward_flash_attn_ext_f16(
                                      ggml_get_type_traits(k->type)->to_float != nullptr);
         const bool v_can_to_float = (v->type == GGML_TYPE_F32 || v->type == GGML_TYPE_F16 ||
                                      ggml_get_type_traits(v->type)->to_float != nullptr);
-        bool use_tiled = !use_ref &&
+        bool use_tiled = !use_ref && !dst->src[8] &&
                                (q->type == GGML_TYPE_F32 &&
                                 k_can_to_float &&
                                 v_can_to_float &&

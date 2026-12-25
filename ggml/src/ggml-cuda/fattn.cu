@@ -665,7 +665,7 @@ static bool ggml_cuda_fa_mma_q512_native(const int cc, const ggml_tensor * dst) 
     const ggml_tensor * V = dst->src[2];
 
     const int max_cols = ggml_cuda_fa_mma_q512_max_cols();
-    if (max_cols <= 0 || Q->ne[1] > max_cols) {
+    if ((max_cols <= 0 || Q->ne[1] > max_cols) && !dst->src[8]) {
         return false;
     }
     if (!GGML_CUDA_CC_IS_NVIDIA(cc) || !turing_mma_available(cc)) {
@@ -716,6 +716,13 @@ static bool ggml_cuda_fa_mma_q256_native(const int cc, const ggml_tensor * dst) 
     return logit_softcap == 0.0f && ggml_cuda_flash_attn_ext_mma_f16_get_ncols2(cc, dst) == 2;
 }
 
+// K = V rows that need a rotation while they are read (ggml_flash_attn_ext_set_rope): no other kernel can do it.
+static bool ggml_cuda_fa_mma_kv_rope(const int cc, const ggml_tensor * dst) {
+    float logit_softcap = 0.0f;
+    memcpy(&logit_softcap, (const float *) dst->op_params + 2, sizeof(float));
+    return dst->src[1]->type == GGML_TYPE_Q5_0 && ampere_mma_available(cc) && logit_softcap == 0.0f && ggml_cuda_fa_mma_q512_native(cc, dst);
+}
+
 static bool ggml_cuda_fa_mma_native(const int cc, const ggml_tensor * dst) {
     return ggml_cuda_fa_mma_q512_native(cc, dst) || ggml_cuda_fa_mma_q256_native(cc, dst);
 }
@@ -748,6 +755,18 @@ static void ggml_cuda_flash_attn_ext_mma_f16(ggml_backend_cuda_context & ctx, gg
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
 
+    if (dst->src[8]) {
+        GGML_ASSERT(K->data == V->data);
+        const int64_t n_q = dst->src[0]->ne[1];
+        if (n_q <= 1) {
+            ggml_cuda_flash_attn_ext_mma_kv_rope_case<512, 512, 1, 8, GGML_TYPE_Q5_0, GGML_TYPE_Q5_0>(ctx, dst);
+        } else if (n_q <= 4) {
+            ggml_cuda_flash_attn_ext_mma_kv_rope_case<512, 512, 4, 8, GGML_TYPE_Q5_0, GGML_TYPE_Q5_0>(ctx, dst);
+        } else {
+            ggml_cuda_flash_attn_ext_mma_kv_rope_case<512, 512, 8, 8, GGML_TYPE_Q5_0, GGML_TYPE_Q5_0>(ctx, dst);
+        }
+        return;
+    }
     if (ggml_cuda_fa_mma_q512_native(ggml_cuda_info().devices[ggml_cuda_get_device()].cc, dst)) {
         ggml_cuda_flash_attn_ext_mma_q512_native(ctx, dst);
         return;
@@ -1006,6 +1025,10 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
 
     if (!ggml_cuda_fattn_kv_type_supported(K->type) || !ggml_cuda_fattn_kv_type_supported(V->type)) {
         return BEST_FATTN_KERNEL_NONE;
+    }
+
+    if (dst->src[8]) {
+        return ggml_cuda_fa_mma_kv_rope(cc, dst) ? BEST_FATTN_KERNEL_MMA_F16 : BEST_FATTN_KERNEL_NONE;
     }
 
     // the tile and vec kernels implement the indexed bias, the mma kernel does not
