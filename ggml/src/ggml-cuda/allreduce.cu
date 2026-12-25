@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <type_traits>
 
 // ---------------------------------------------------------------------------
 // AllReduce for tensor-parallel inference across two GPUs (CUDA or
@@ -203,6 +204,160 @@ static __global__ void ggml_cuda_ar_kernel(
     }
 }
 
+// [experiment] GGML_CUDA_AR_Q8: 1 = the large reductions (prompt processing) are sent in 8 bits, 2 = the small ones too.
+// A block has 28 values in 32 bytes, instead of 56 bytes in BF16. Its largest value is kept in BF16 (the residual stream of Gemma
+// has a few huge values, they would take the precision of their neighbours), it does not count for the scale of the 27 others.
+static constexpr int GGML_CUDA_AR_Q8_VALS = 28;
+
+struct alignas(16) ggml_cuda_ar_q8 {
+    int8_t   q[GGML_CUDA_AR_Q8_VALS]; // q[idx] is the low byte of the largest value
+    uint16_t scale;                   // BF16
+    uint8_t  idx;
+    uint8_t  high;                    // high byte of the largest value
+};
+static_assert(sizeof(ggml_cuda_ar_q8) == 32, "wrong size");
+
+static __host__ __device__ __forceinline__ uint16_t ggml_cuda_ar_to_bf16_bits(const float x) {
+    uint32_t u;
+    memcpy(&u, &x, sizeof(u));
+    return (uint16_t) ((u + 0x7fff + ((u >> 16) & 1)) >> 16);
+}
+
+static __host__ __device__ __forceinline__ float ggml_cuda_ar_from_bf16_bits(const uint16_t h) {
+    const uint32_t u = (uint32_t) h << 16;
+    float x;
+    memcpy(&x, &u, sizeof(x));
+    return x;
+}
+
+// n: number of values, less than a full block at the end of a tensor
+static __host__ __device__ __forceinline__ void ggml_cuda_ar_q8_encode(const float * x, const int n, ggml_cuda_ar_q8 & b) {
+    float max1 = -1.0f;
+    float max2 = 0.0f;
+    int   idx  = 0;
+    for (int k = 0; k < n; ++k) {
+        const float a = fabsf(x[k]);
+        if (a > max1) {
+            max2 = max1 > 0.0f ? max1 : 0.0f;
+            max1 = a;
+            idx  = k;
+        } else if (a > max2) {
+            max2 = a;
+        }
+    }
+    b.scale = ggml_cuda_ar_to_bf16_bits(max2 * (1.0f/127.0f));
+    const float scale = ggml_cuda_ar_from_bf16_bits(b.scale);
+    const float inv   = scale > 1e-30f ? 1.0f/scale : 0.0f;
+    for (int k = 0; k < GGML_CUDA_AR_Q8_VALS; ++k) {
+        const float q = k < n ? rintf(x[k] * inv) : 0.0f;
+        b.q[k] = (int8_t) (q > 127.0f ? 127.0f : q < -127.0f ? -127.0f : q);
+    }
+    const uint16_t big = ggml_cuda_ar_to_bf16_bits(x[idx]);
+    b.q[idx] = (int8_t) (uint8_t) (big & 0xff);
+    b.high   = (uint8_t) (big >> 8);
+    b.idx    = (uint8_t) idx;
+}
+
+static __host__ __device__ __forceinline__ float ggml_cuda_ar_q8_decode(const ggml_cuda_ar_q8 & b, const int k) {
+    if (k == b.idx) {
+        return ggml_cuda_ar_from_bf16_bits((uint16_t) (((uint16_t) b.high << 8) | (uint8_t) b.q[k]));
+    }
+#ifdef __CUDA_ARCH__
+    return __fmul_rn((float) b.q[k], ggml_cuda_ar_from_bf16_bits(b.scale)); // not to be fused with the addition, see below
+#else
+    return (float) b.q[k] * ggml_cuda_ar_from_bf16_bits(b.scale);
+#endif
+}
+
+// dst = own values as the peer sees them + values of the peer. The compiler must not make a fused multiply-add of it: it would round
+// one side and not the other, and the two GPUs would not get the same bits.
+static __device__ __forceinline__ void ggml_cuda_ar_q8_add(float * dst, const float * own, const int n, const ggml_cuda_ar_q8 & peer) {
+    ggml_cuda_ar_q8 mine;
+    ggml_cuda_ar_q8_encode(own, n, mine);
+    for (int k = 0; k < n; ++k) {
+        dst[k] = __fadd_rn(ggml_cuda_ar_q8_decode(mine, k), ggml_cuda_ar_q8_decode(peer, k));
+    }
+}
+
+static __global__ void ggml_cuda_ar_q8_encode_kernel(const float * __restrict__ src, ggml_cuda_ar_q8 * __restrict__ dst, int count) {
+    const int n_wire = (count + GGML_CUDA_AR_Q8_VALS - 1) / GGML_CUDA_AR_Q8_VALS;
+    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n_wire; i += gridDim.x * blockDim.x) {
+        const int off = i * GGML_CUDA_AR_Q8_VALS;
+        ggml_cuda_ar_q8 b;
+        ggml_cuda_ar_q8_encode(src + off, min(count - off, GGML_CUDA_AR_Q8_VALS), b);
+        dst[i] = b;
+    }
+}
+
+static __global__ void ggml_cuda_ar_q8_add_kernel(float * __restrict__ dst, const ggml_cuda_ar_q8 * __restrict__ src, int count) {
+    const int n_wire = (count + GGML_CUDA_AR_Q8_VALS - 1) / GGML_CUDA_AR_Q8_VALS;
+    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n_wire; i += gridDim.x * blockDim.x) {
+        const int off = i * GGML_CUDA_AR_Q8_VALS;
+        const ggml_cuda_ar_q8 b = src[i];
+        ggml_cuda_ar_q8_add(dst + off, dst + off, min(count - off, GGML_CUDA_AR_Q8_VALS), b);
+    }
+}
+
+// the three phases of ggml_cuda_ar_kernel
+static __global__ void ggml_cuda_ar_q8_kernel(
+        float                 *              data,
+        ggml_cuda_ar_q8       * __restrict__ host_mine,
+        const ggml_cuda_ar_q8 * __restrict__ host_other,
+        int                                  count,
+        int *                                arrival_mine,
+        int *                                arrival_other,
+        int                                  token) {
+    constexpr int ARRIVAL_INTS = (int) (GGML_CUDA_AR_ARRIVAL_STRIDE / sizeof(int));
+
+    const int gtid   = blockIdx.x * blockDim.x + threadIdx.x;
+    const int gnt    = gridDim.x * blockDim.x;
+    const int n_wire = (count + GGML_CUDA_AR_Q8_VALS - 1) / GGML_CUDA_AR_Q8_VALS;
+
+    for (int i = gtid; i < n_wire; i += gnt) {
+        const int off = i * GGML_CUDA_AR_Q8_VALS;
+        ggml_cuda_ar_q8 b;
+        ggml_cuda_ar_q8_encode(data + off, min(count - off, GGML_CUDA_AR_Q8_VALS), b);
+        ggml_cuda_memcpy_1<16>((char *) &host_mine[i],      (const char *) &b);
+        ggml_cuda_memcpy_1<16>((char *) &host_mine[i] + 16, (const char *) &b + 16);
+    }
+
+    __threadfence_system();
+    __syncthreads();
+
+    if (threadIdx.x == 0) {
+        int       * my_slot    = arrival_mine  + blockIdx.x * ARRIVAL_INTS;
+        const int * other_slot = arrival_other + blockIdx.x * ARRIVAL_INTS;
+
+        ggml_cuda_ar_signal_set(my_slot, token);
+        __threadfence_system();
+
+        while (ggml_cuda_ar_signal_get(other_slot) != token) {
+#ifdef GGML_USE_HIP
+            __builtin_amdgcn_s_sleep(4);
+#elif __CUDA_ARCH__ >= GGML_CUDA_CC_VOLTA
+            __nanosleep(100);
+#else
+            NO_DEVICE_CODE;
+#endif // GGML_USE_HIP
+        }
+    }
+
+    __syncthreads();
+    __threadfence_system();
+
+    for (int i = gtid; i < n_wire; i += gnt) {
+        const int off = i * GGML_CUDA_AR_Q8_VALS;
+        ggml_cuda_ar_q8 b;
+        ggml_cuda_memcpy_1<16>((char *) &b,      (const char *) &host_other[i]);
+        ggml_cuda_memcpy_1<16>((char *) &b + 16, (const char *) &host_other[i] + 16);
+        ggml_cuda_ar_q8_add(data + off, data + off, min(count - off, GGML_CUDA_AR_Q8_VALS), b);
+    }
+}
+
+// number of values in an element of the wire
+template <typename T_src> static constexpr int ggml_cuda_ar_vals = 1;
+template <> constexpr int ggml_cuda_ar_vals<ggml_cuda_ar_q8> = GGML_CUDA_AR_Q8_VALS;
+
 // Combined load-convert-add kernel.  The peer's contribution arrives as T_src
 // (which may be a lower-precision type than T_dst when the BF16 round-trip is
 // active).  For bit-equivalence between the two GPUs, dst is first rounded
@@ -369,6 +524,7 @@ struct ggml_cuda_ar_pipeline {
     size_t   copy_threshold;
     size_t   copy_chunk_bytes;
     size_t   bf16_threshold; // tensors >= this size (bytes) are reduced via FP32->BF16 round-trip; 0 disables
+    int      q8;             // GGML_CUDA_AR_Q8
     uint64_t call_count;
     bool     cpu_wait;     // copy-engine path: the CPU stays at most two reductions ahead of the GPUs
     bool     kernels_only; // large reductions with the send and receive kernels instead of the copy engine
@@ -505,6 +661,10 @@ ggml_cuda_ar_pipeline * ggml_cuda_ar_pipeline_init(const int * devices, size_t n
     // ne).  Set GGML_CUDA_AR_BF16_THRESHOLD=0 to disable, or to a larger
     // byte threshold to opt out for small tensors.
     p->bf16_threshold   = ggml_cuda_ar_env_u64("GGML_CUDA_AR_BF16_THRESHOLD", 1);
+    p->q8               = p->kernels_only ? 0 : (int) ggml_cuda_ar_env_u64("GGML_CUDA_AR_Q8", 0);
+    if (p->q8 > 0) {
+        fprintf(stderr, "%s: GGML_CUDA_AR_Q8=%d\n", __func__, p->q8); // the benches look for it
+    }
     for (size_t i = 0; i < n_devices; ++i) {
         p->devices[i] = devices[i];
     }
@@ -766,10 +926,17 @@ static bool ggml_cuda_ar_allreduce_copy_impl(
         if (n_blocks > 1024) {
             n_blocks = 1024;
         }
-        ggml_cuda_ar_add_kernel<T_dst, T_src><<<n_blocks, block_size, 0, cuda_ctx[i]->stream()>>>(
-            dst_buf[i],
-            reinterpret_cast<const T_src *>(p->dev_tmp[i]),
-            (int) ne);
+        if constexpr (std::is_same_v<T_src, ggml_cuda_ar_q8>) {
+            ggml_cuda_ar_q8_add_kernel<<<std::max(1, n_blocks/4), block_size, 0, cuda_ctx[i]->stream()>>>(
+                dst_buf[i],
+                reinterpret_cast<const T_src *>(p->dev_tmp[i]),
+                (int) ne);
+        } else {
+            ggml_cuda_ar_add_kernel<T_dst, T_src><<<n_blocks, block_size, 0, cuda_ctx[i]->stream()>>>(
+                dst_buf[i],
+                reinterpret_cast<const T_src *>(p->dev_tmp[i]),
+                (int) ne);
+        }
         CUDA_CHECK(cudaGetLastError());
 
         // Record dev_tmp-released on the compute stream so the next copy_impl
@@ -798,18 +965,19 @@ static bool ggml_cuda_ar_allreduce_copy_outer(
         T_dst * const           dst_buf[GGML_CUDA_MAX_DEVICES],
         const bool              compute[GGML_CUDA_MAX_DEVICES],
         int64_t                 ne) {
-    const int64_t outer_max_elems = (int64_t) (p->copy_bytes / sizeof(T_src));
+    constexpr int vals = ggml_cuda_ar_vals<T_src>;
+    const int64_t outer_max_elems = (int64_t) (p->copy_bytes / sizeof(T_src)) * vals;
     GGML_ASSERT(outer_max_elems > 0);
 
     bool ok = true;
     for (int64_t outer_start = 0; outer_start < ne && ok; outer_start += outer_max_elems) {
         const int64_t outer_ne     = std::min(outer_max_elems, ne - outer_start);
-        const size_t  outer_nbytes = (size_t) outer_ne * sizeof(T_src);
+        const size_t  outer_nbytes = (size_t) ((outer_ne + vals - 1) / vals) * sizeof(T_src);
 
         T_src * src[GGML_CUDA_MAX_DEVICES] = {};
         T_dst * dst[GGML_CUDA_MAX_DEVICES] = {};
         for (int i = 0; i < p->n_devices; ++i) {
-            src[i] = src_buf[i] + outer_start;
+            src[i] = src_buf[i] + outer_start / vals;
             dst[i] = dst_buf[i] + outer_start;
         }
         ok = ggml_cuda_ar_allreduce_copy_impl<T_src, T_dst>(
@@ -890,6 +1058,10 @@ bool ggml_cuda_ar_allreduce(
         p->bf16_threshold > 0 &&
         input_nbytes >= p->bf16_threshold;
 
+    // the 8-bit wire replaces the BF16 one, everything else is the same
+    const bool use_q8_large = use_bf16 && p->q8 >= 1;
+    const bool use_q8_small = use_bf16 && p->q8 >= 2;
+
     const ggml_type kernel_type = use_bf16 ? GGML_TYPE_BF16 : input_type;
     const size_t    type_size   = ggml_type_size(kernel_type);
     GGML_ASSERT(p->buf_bytes >= type_size);
@@ -952,6 +1124,30 @@ bool ggml_cuda_ar_allreduce(
     // inline as it writes to host_buf.
     ggml_cuda_pool_alloc<nv_bfloat16> bf16_tmp[GGML_CUDA_MAX_DEVICES];
     void * copy_src_ptr[GGML_CUDA_MAX_DEVICES] = {};
+
+    if (use_copy_engine && use_q8_large) {
+        ggml_cuda_pool_alloc<ggml_cuda_ar_q8> q8_tmp[GGML_CUDA_MAX_DEVICES];
+        ggml_cuda_ar_q8 * src[GGML_CUDA_MAX_DEVICES] = {};
+        float           * dst[GGML_CUDA_MAX_DEVICES] = {};
+        bool     all_compute[GGML_CUDA_MAX_DEVICES] = {};
+
+        const int64_t n_wire   = (ne + GGML_CUDA_AR_Q8_VALS - 1) / GGML_CUDA_AR_Q8_VALS;
+        const int     n_blocks = (int) std::min<int64_t>((n_wire + 255) / 256, 1024);
+        GGML_ASSERT(ne <= std::numeric_limits<int>::max());
+
+        for (int i = 0; i < n; ++i) {
+            auto * cuda_ctx = static_cast<ggml_backend_cuda_context *>(backends[i]->context);
+            GGML_ASSERT(cuda_ctx->device == p->devices[i]);
+            ggml_cuda_set_device(p->devices[i]);
+            q8_tmp[i].pool = &cuda_ctx->pool();
+            src[i] = q8_tmp[i].alloc(n_wire);
+            dst[i] = static_cast<float *>(tensors[i]->data);
+            all_compute[i] = true; // the inactive shards were zeroed above
+            ggml_cuda_ar_q8_encode_kernel<<<n_blocks, 256, 0, cuda_ctx->stream()>>>(dst[i], src[i], (int) ne);
+            CUDA_CHECK(cudaGetLastError());
+        }
+        return ggml_cuda_ar_allreduce_copy_outer<ggml_cuda_ar_q8, float>(p, backends, src, dst, all_compute, ne);
+    }
 
     if (use_copy_engine && use_bf16) {
         to_bf16_cuda_t to_bf16 = ggml_get_to_bf16_cuda(GGML_TYPE_F32);
@@ -1032,7 +1228,7 @@ bool ggml_cuda_ar_allreduce(
     } else {
         // host_buf carries T_wire-typed data; max_chunk_elems is the count that
         // fits in one host_buf at the wire size.
-        const size_t max_chunk_elems = p->buf_bytes / type_size;
+        const size_t max_chunk_elems = use_q8_small ? p->buf_bytes / sizeof(ggml_cuda_ar_q8) * GGML_CUDA_AR_Q8_VALS : p->buf_bytes / type_size;
         const size_t input_type_size = ggml_type_size(input_type);
 
         // Chunked kernel path runs entirely on the caller's compute stream:
@@ -1076,7 +1272,16 @@ bool ggml_cuda_ar_allreduce(
                     ggml_cuda_ar_arrival_ptr(p, slot, peer), \
                     token)
 
-                if (use_bf16) {
+                if (use_q8_small) {
+                    ggml_cuda_ar_q8_kernel<<<dim3(GGML_CUDA_AR_KERNEL_BLOCKS), dim3(256), 0, stream>>>(
+                        reinterpret_cast<float *>(data),
+                        reinterpret_cast<ggml_cuda_ar_q8 *>(p->host_buf[i].dev + (size_t) slot * p->buf_bytes),
+                        reinterpret_cast<const ggml_cuda_ar_q8 *>(p->host_buf[peer].dev + (size_t) slot * p->buf_bytes),
+                        static_cast<int>(chunk_elems),
+                        ggml_cuda_ar_arrival_ptr(p, slot, i),
+                        ggml_cuda_ar_arrival_ptr(p, slot, peer),
+                        token);
+                } else if (use_bf16) {
                     GGML_ASSERT(input_type == GGML_TYPE_F32);
                     LAUNCH_AR_KERNEL(float, nv_bfloat16);
                 } else {
