@@ -444,7 +444,58 @@ void get_rows_cuda(
     }
 }
 
+// ggml_get_row_top1: row[0] = row to read, row[1] = whether it is on this device; see ggml_top1_index
+static __global__ void k_top1_row(const float * __restrict__ top1, int32_t * __restrict__ row, const int first, const int n_rows) {
+    if (threadIdx.x != 0) {
+        return;
+    }
+    float   best  = 0.0f;
+    int32_t index = -1;
+    for (int j = 0; j < GGML_TOP1_MAX_DEV; ++j) {
+        const float * t = top1 + j*GGML_TOP1_STRIDE;
+        if (t[7] != 1.0f) {
+            continue;
+        }
+        const uint32_t bits  = (uint32_t) t[0] | ((uint32_t) t[1] << 8) | ((uint32_t) t[2] << 16) | ((uint32_t) t[3] << 24);
+        const float    value = __uint_as_float(bits);
+        if (index < 0 || value > best) {
+            best  = value;
+            index = (int32_t) t[4] | ((int32_t) t[5] << 8) | ((int32_t) t[6] << 16);
+        }
+    }
+    index -= first;
+    const bool mine = index >= 0 && index < n_rows;
+    row[0] = mine ? index : 0;
+    row[1] = mine ? 1 : 0;
+}
+
+static __global__ void k_top1_keep(float * __restrict__ dst, const int32_t * __restrict__ row, const int n) {
+    if (row[1] != 0) {
+        return;
+    }
+    for (int i = blockIdx.x*blockDim.x + threadIdx.x; i < n; i += gridDim.x*blockDim.x) {
+        dst[i] = 0.0f;
+    }
+}
+
 void ggml_cuda_op_get_rows(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+    if (ggml_get_op_params_i32(dst, 0) == 1) {
+        const ggml_tensor * a = dst->src[0];
+        const int n = (int) a->ne[0];
+        if (a->ne[1] == 0) {
+            CUDA_CHECK(cudaMemsetAsync(dst->data, 0, ggml_nbytes(dst), ctx.stream()));
+            return;
+        }
+        ggml_cuda_pool_alloc<int32_t> row(ctx.pool(), 2);
+        k_top1_row<<<1, 1, 0, ctx.stream()>>>((const float *) dst->src[1]->data, row.get(), ggml_get_op_params_i32(dst, 2), (int) a->ne[1]);
+        get_rows_cuda(a->data, a->type, row.get(), dst->data, dst->type,
+                n, a->nb[1], a->nb[2], a->nb[3],
+                1, 1, 1, sizeof(int32_t), sizeof(int32_t), sizeof(int32_t),
+                dst->nb[1], dst->nb[2], dst->nb[3], ctx.stream());
+        k_top1_keep<<<(n + 255)/256, 256, 0, ctx.stream()>>>((float *) dst->data, row.get(), n);
+        return;
+    }
+
     const ggml_tensor * src0 = dst->src[0];
     const ggml_tensor * src1 = dst->src[1];
 

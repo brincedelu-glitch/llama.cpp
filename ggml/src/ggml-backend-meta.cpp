@@ -1050,8 +1050,18 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
             } break;
             case GGML_OP_SUM_ROWS:
             case GGML_OP_CUMSUM:
-            case GGML_OP_MEAN:
-            case GGML_OP_ARGMAX:
+            case GGML_OP_MEAN: {
+                split_state = handle_per_row(src_ss);
+            } break;
+            case GGML_OP_ARGMAX: {
+                if (ggml_get_op_params_i32(tensor, 0) == 1 && src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_0) {
+                    // ggml_top1_split: each device writes its own values, the sum has them all
+                    GGML_ASSERT(src_ss[0].n_segments == 1 && src_ss[0].nr[0] == 1 && n_bufs <= GGML_TOP1_MAX_DEV);
+                    split_state = {assume_sync ? GGML_BACKEND_SPLIT_AXIS_MIRRORED : GGML_BACKEND_SPLIT_AXIS_PARTIAL, {0}, {1}, 1};
+                } else {
+                    split_state = handle_per_row(src_ss);
+                }
+            } break;
             case GGML_OP_COUNT_EQUAL: {
                 split_state = handle_per_row(src_ss);
             } break;
@@ -1103,7 +1113,14 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 split_state = handle_transpose(src_ss);
             } break;
             case GGML_OP_GET_ROWS: {
-                split_state = handle_get_rows(src_ss);
+                if (ggml_get_op_params_i32(tensor, 0) == 1 && src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_1) {
+                    // ggml_get_row_top1: the devices that do not have the row write zeros
+                    GGML_ASSERT(src_ss[0].n_segments == 1 && src_ss[0].nr[0] == 1);
+                    GGML_ASSERT(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+                    split_state = {assume_sync ? GGML_BACKEND_SPLIT_AXIS_MIRRORED : GGML_BACKEND_SPLIT_AXIS_PARTIAL, {0}, {1}, 1};
+                } else {
+                    split_state = handle_get_rows(src_ss);
+                }
             } break;
             case GGML_OP_GET_ROWS_BACK: {
                 split_state = handle_generic(src_ss, /*scalar_only =*/ true);
@@ -1441,6 +1458,18 @@ static enum ggml_status ggml_backend_meta_buffer_init_tensor_impl(ggml_backend_m
         }
         t_ij->flags = tensor->flags;
         memcpy(t_ij->op_params, tensor->op_params, sizeof(tensor->op_params));
+        if ((tensor->op == GGML_OP_ARGMAX || tensor->op == GGML_OP_GET_ROWS) && tensor->op_params[0] == 1) {
+            // ggml_top1_split, ggml_get_row_top1
+            const ggml_backend_meta_split_state ss = ggml_backend_meta_get_split_state(tensor->src[0], /*assume_sync =*/ true);
+            if (ss.axis >= 0 && ss.axis < GGML_MAX_DIMS) {
+                int64_t first = 0;
+                for (size_t jj = 0; jj < j; jj++) {
+                    first += ss.ne[jj];
+                }
+                t_ij->op_params[1] = (int32_t) j;
+                t_ij->op_params[2] = (int32_t) first;
+            }
+        }
         ggml_set_name(t_ij, tensor->name);
         t_ij->buffer = simple_buf;
         t_ij->view_src = tensor->view_src;

@@ -2000,6 +2000,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     int32_t n_mtp_layers  = 1;
     bool    is_mem_shared = false;   // gemma4
     bool    chain_heads   = false;   // derived in the ctor: n_mtp_layers > 1 && !is_mem_shared
+    int32_t n_unroll      = 0;       // LLAMA_MTP_UNROLL: number of steps in a graph
 
     // Per-sequence cross-batch carryover: pair (h_p, x_{p+1}) at MTP pos p+1.
     // The last h-row of one process() call needs the first token of the NEXT
@@ -2058,9 +2059,20 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             s.reset(common_sampler_init(llama_get_model(ctx_dft), sparams));
         }
 
+        // [experiment] LLAMA_MTP_UNROLL=1: the greedy draft of a sequence in one graph instead of one decode per token
+        {
+            const char * env = getenv("LLAMA_MTP_UNROLL");
+            const bool shared = llama_get_ctx_other(ctx_dft) == ctx_tgt;
+            if (env != nullptr && atoi(env) != 0 && shared && !this->params.probabilistic && this->params.p_min <= 0.0f &&
+                    this->params.n_max > 0 && this->params.n_max*GGML_TOP1_STRIDE*GGML_TOP1_MAX_DEV <= n_embd) {
+                n_unroll = this->params.n_max;
+                fprintf(stderr, "draft-mtp: LLAMA_MTP_UNROLL: %d tokens per graph\n", n_unroll); // the benches look for it
+            }
+        }
+
         // offload draft sampling to the backend
         backend_chains.assign(n_seq, nullptr);
-        if (this->params.backend_sampling) {
+        if (this->params.backend_sampling && n_unroll == 0) {
             for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
                 llama_sampler * chain = llama_sampler_chain_init(llama_sampler_chain_default_params());
                 llama_sampler_chain_add(chain, llama_sampler_init_top_k(10));
@@ -2339,6 +2351,29 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
             if (chain_heads) {
                 chain_h[seq_id].assign(pending_h[seq_id].begin(), pending_h[seq_id].end());
+            }
+        }
+
+        if (n_unroll > 0 && n_drafting == 1) {
+            const llama_seq_id seq_id = batch.tokens[0].seq_id;
+            auto & dp = dparams[seq_id];
+            if (!dp.result_q) {
+                // all the steps in one decode, the devices pick the tokens, see gemma4-assistant.cpp
+                llama_set_nextn_layer_offset(ctx_dft, n_unroll);
+                const int ret = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
+                llama_set_nextn_layer_offset(ctx_dft, 0);
+
+                if (ret != 0) {
+                    SPC_ERR("llama_process (unrolled) returned %d\n", ret);
+                } else {
+                    const float * picks = llama_get_embeddings_nextn_ith(ctx_dft, i_last[seq_id]);
+                    for (int k = 0; k < n_unroll; ++k) {
+                        const llama_token id = ggml_top1_index(picks + k*GGML_TOP1_STRIDE*GGML_TOP1_MAX_DEV);
+                        GGML_ASSERT(id >= 0);
+                        dp.result->push_back(id);
+                    }
+                }
+                n_drafting = 0;
             }
         }
 

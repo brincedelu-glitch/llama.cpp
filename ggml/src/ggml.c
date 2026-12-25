@@ -2598,6 +2598,47 @@ struct ggml_tensor * ggml_argmax(
     return result;
 }
 
+// ggml_top1_split
+
+struct ggml_tensor * ggml_top1_split(
+        struct ggml_context * ctx,
+        struct ggml_tensor  * a) {
+    GGML_ASSERT(ggml_is_vector(a));
+    GGML_ASSERT(a->type == GGML_TYPE_F32);
+    GGML_ASSERT(a->ne[0] < (1 << 24));
+
+    struct ggml_tensor * result = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, GGML_TOP1_STRIDE*GGML_TOP1_MAX_DEV);
+
+    // the meta backend sets the last two for each device
+    ggml_set_op_params_i32(result, 0, 1); // variant of GGML_OP_ARGMAX
+    ggml_set_op_params_i32(result, 1, 0); // device
+    ggml_set_op_params_i32(result, 2, 0); // index of the first element of the part of the device
+
+    result->op     = GGML_OP_ARGMAX;
+    result->src[0] = a;
+
+    return result;
+}
+
+int32_t ggml_top1_index(const float * top1) {
+    float   best  = 0.0f;
+    int32_t index = -1;
+    for (int j = 0; j < GGML_TOP1_MAX_DEV; ++j) {
+        const float * t = top1 + j*GGML_TOP1_STRIDE;
+        if (t[7] != 1.0f) {
+            continue; // no value from this device
+        }
+        const uint32_t bits = (uint32_t) t[0] | ((uint32_t) t[1] << 8) | ((uint32_t) t[2] << 16) | ((uint32_t) t[3] << 24);
+        float value;
+        memcpy(&value, &bits, sizeof(value));
+        if (index < 0 || value > best) {
+            best  = value;
+            index = (int32_t) t[4] | ((int32_t) t[5] << 8) | ((int32_t) t[6] << 16);
+        }
+    }
+    return index;
+}
+
 // ggml_count_equal
 
 struct ggml_tensor * ggml_count_equal(
@@ -4126,6 +4167,27 @@ struct ggml_tensor * ggml_get_rows(
     result->op     = GGML_OP_GET_ROWS;
     result->src[0] = a;
     result->src[1] = b;
+
+    return result;
+}
+
+// ggml_get_row_top1
+
+struct ggml_tensor * ggml_get_row_top1(
+        struct ggml_context * ctx,
+        struct ggml_tensor  * a,
+        struct ggml_tensor  * top1) {
+    GGML_ASSERT(ggml_is_matrix(a));
+    GGML_ASSERT(top1->op == GGML_OP_ARGMAX && top1->type == GGML_TYPE_F32);
+
+    struct ggml_tensor * result = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, a->ne[0]);
+
+    ggml_set_op_params_i32(result, 0, 1); // variant of GGML_OP_GET_ROWS
+    ggml_set_op_params_i32(result, 2, 0); // index of the first row of the part of the device, see ggml_top1_split
+
+    result->op     = GGML_OP_GET_ROWS;
+    result->src[0] = a;
+    result->src[1] = top1;
 
     return result;
 }

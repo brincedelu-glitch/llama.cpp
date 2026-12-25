@@ -1634,6 +1634,37 @@ void ggml_compute_forward_argmax(
 
     const ggml_tensor * src0 = dst->src[0];
 
+    if (ggml_get_op_params_i32(dst, 0) == 1) {
+        // ggml_top1_split
+        if (params->ith != 0) {
+            return;
+        }
+        const float * x   = (const float *) src0->data;
+        float       * y   = (float *) dst->data;
+        const int     dev = ggml_get_op_params_i32(dst, 1);
+        memset(y, 0, ggml_nbytes(dst));
+        if (src0->ne[0] > 0) {
+            int64_t best = 0;
+            for (int64_t i = 1; i < src0->ne[0]; i++) {
+                if (x[i] > x[best]) {
+                    best = i;
+                }
+            }
+            uint32_t bits;
+            memcpy(&bits, &x[best], sizeof(bits));
+            const uint32_t index = (uint32_t) (best + ggml_get_op_params_i32(dst, 2));
+            y += dev*GGML_TOP1_STRIDE;
+            for (int k = 0; k < 4; k++) {
+                y[k] = (float) ((bits >> (8*k)) & 0xff);
+            }
+            for (int k = 0; k < 3; k++) {
+                y[4 + k] = (float) ((index >> (8*k)) & 0xff);
+            }
+            y[7] = 1.0f;
+        }
+        return;
+    }
+
     switch (src0->type) {
         case GGML_TYPE_F32:
             {
@@ -5585,6 +5616,22 @@ void ggml_compute_forward_get_rows(
         ggml_tensor * dst) {
 
     const ggml_tensor * src0 = dst->src[0];
+
+    if (ggml_get_op_params_i32(dst, 0) == 1) {
+        // ggml_get_row_top1
+        if (params->ith != 0) {
+            return;
+        }
+        const int64_t row = ggml_top1_index((const float *) dst->src[1]->data) - ggml_get_op_params_i32(dst, 2);
+        if (row < 0 || row >= src0->ne[1]) {
+            memset(dst->data, 0, ggml_nbytes(dst));
+        } else if (src0->type == GGML_TYPE_F32) {
+            memcpy(dst->data, (const char *) src0->data + row*src0->nb[1], src0->ne[0]*sizeof(float));
+        } else {
+            ggml_get_type_traits(src0->type)->to_float((const char *) src0->data + row*src0->nb[1], (float *) dst->data, src0->ne[0]);
+        }
+        return;
+    }
 
     switch (src0->type) {
         case GGML_TYPE_Q1_0:

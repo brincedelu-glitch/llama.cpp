@@ -915,6 +915,25 @@ extern "C" {
             struct ggml_context * ctx,
             struct ggml_tensor  * a);
 
+    // [experiment] LLAMA_MTP_UNROLL: the largest value of the vector a, whose elements can be split between devices (tensor split)
+    // the result is F32 and has GGML_TOP1_STRIDE values per device: the bytes of the largest value of its part and of the index
+    // (each one is exact in BF16, the devices add their results up with an AllReduce)
+    // see ggml_top1_index
+#define GGML_TOP1_STRIDE  8
+#define GGML_TOP1_MAX_DEV 4
+    GGML_API struct ggml_tensor * ggml_top1_split(
+            struct ggml_context * ctx,
+            struct ggml_tensor  * a);
+
+    // row of a selected by the result of ggml_top1_split, the rows of a can be split between devices
+    GGML_API struct ggml_tensor * ggml_get_row_top1(
+            struct ggml_context * ctx,
+            struct ggml_tensor  * a,
+            struct ggml_tensor  * top1);
+
+    // index of the largest value, from the data of the result of ggml_top1_split
+    GGML_API int32_t ggml_top1_index(const float * top1);
+
     // count number of equal elements in a and b
     GGML_API struct ggml_tensor * ggml_count_equal(
             struct ggml_context * ctx,
