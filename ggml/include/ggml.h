@@ -2358,9 +2358,19 @@ extern "C" {
     // [experiment] k and v are the same rows of 512 values, and K = V except for the first 128 values, that RoPE turns while they are read:
     // rope: F32 [1, 64 + n_rows], the bits of 64 frequencies as uint32_t in 2^-32 turns per position, then the position of each row of k
     // value i < 64 of a row turns with the value 64 + i
+    // sorted: the 16 q5_0 blocks of each head are stored by field, first the 16x16 bytes of qs, then the 16x4 of qh, then the 16x2 of d
+    // the same 352 bytes, but everything is aligned: a device reads a block with 3 loads instead of 11. See ggml_set_rows_sorted
     GGML_API void ggml_flash_attn_ext_set_rope(
             struct ggml_tensor * a,
-            struct ggml_tensor * rope);
+            struct ggml_tensor * rope,
+            bool                 sorted);
+
+    // [experiment] ggml_set_rows for a q5_0 destination in the layout above, its rows must be a multiple of 512 values
+    GGML_API struct ggml_tensor * ggml_set_rows_sorted(
+            struct ggml_context * ctx,
+            struct ggml_tensor  * a,
+            struct ggml_tensor  * b,
+            struct ggml_tensor  * c);
 
     GGML_API void ggml_flash_attn_ext_set_sinks(
             struct ggml_tensor * a,

@@ -29,7 +29,8 @@ static __global__ void k_set_rows_quant(const src_t * __restrict__ src0,
                                         const uint3   ne01,
                                         const uint3   ne02,
                                         const uint3   ne11_fd,
-                                        const uint3   ne12_fd) {
+                                        const uint3   ne12_fd,
+                                        const bool    sorted) {
     const int64_t i = int64_t(blockDim.x) * blockIdx.x + threadIdx.x;
 
     if (i >= ne_total) {
@@ -65,6 +66,24 @@ static __global__ void k_set_rows_quant(const src_t * __restrict__ src0,
     const src_t * src_block = src0_row + i00;
     block_type * dst_block = dst_row_ptr + i00 / qk;
 
+    if constexpr (std::is_same_v<block_type, block_q5_0> && std::is_same_v<src_t, float>) {
+        if (sorted) {
+            // ggml_set_rows_sorted: by field for each group of 16 blocks
+            block_q5_0 y;
+            quantize_func(src_block, &y);
+            const int b    = (int) (i00 / qk) % 16;
+            char    * base = (char *) (dst_block - b);
+            int4 qs;
+            int  qh;
+            memcpy(&qs, y.qs, sizeof(qs));
+            memcpy(&qh, y.qh, sizeof(qh));
+            *(int4      *) (base       + 16*b) = qs;
+            *(int       *) (base + 256 +  4*b) = qh;
+            *(ggml_half *) (base + 320 +  2*b) = y.d;
+            return;
+        }
+    }
+
     if constexpr (std::is_same_v<src_t, float>) {
         quantize_func(src_block, dst_block);
     } else {
@@ -81,6 +100,7 @@ static __global__ void k_set_rows_quant(const src_t * __restrict__ src0,
     GGML_UNUSED(ne11);
     GGML_UNUSED(ne12);
     GGML_UNUSED(ne13);
+    GGML_UNUSED(sorted);
 }
 
 // Template dispatch function for quantized set_rows
@@ -92,7 +112,7 @@ static void set_rows_cuda_quant(
         const size_t nb01, const size_t nb02, const size_t nb03,
         const size_t nb10, const size_t nb11, const size_t nb12,
         const size_t nb1, const size_t nb2, const size_t nb3,
-        cudaStream_t stream) {
+        cudaStream_t stream, const bool sorted = false) {
 
     GGML_ASSERT(ne00 % qk == 0);
     const int64_t ne_total = (ne00 * ne01 * ne02 * ne03) / qk;
@@ -119,7 +139,7 @@ static void set_rows_cuda_quant(
 
         k_set_rows_quant<src_t, idx_t, block_type, qk, quantize_func><<<grid_size, block_size, 0, stream>>>(
             src0_d, src1_d, dst_d, ne_total, ne10, ne11, ne12, ne13, s01, s02, s03, s10, s11, s12, s1, s2, s3, ne00_fd,
-            ne01_fd, ne02_fd, ne11_fd, ne12_fd);
+            ne01_fd, ne02_fd, ne11_fd, ne12_fd, sorted);
     }
 }
 
@@ -240,6 +260,8 @@ static void set_rows_cuda(ggml_backend_cuda_context & ctx, const ggml_tensor * s
     cudaStream_t stream = ctx.stream();
 
 
+    GGML_ASSERT(ggml_get_op_params_i32(dst, 0) == 0 || (dst->type == GGML_TYPE_Q5_0 && std::is_same_v<src_t, float>)); // ggml_set_rows_sorted
+
     if (dst->type == GGML_TYPE_F32) {
         set_rows_cuda(
             src0_d, src1_d, (float*)dst->data,
@@ -308,7 +330,7 @@ static void set_rows_cuda(ggml_backend_cuda_context & ctx, const ggml_tensor * s
             nb01, nb02, nb03,
             nb10, nb11, nb12,
             nb1, nb2, nb3,
-            stream
+            stream, ggml_get_op_params_i32(dst, 0) == 1
         );
     } else if (dst->type == GGML_TYPE_Q5_1) {
         set_rows_cuda_quant<src_t, idx_t, block_q5_1, QK5_1, quantize_f32_q5_1_block>(

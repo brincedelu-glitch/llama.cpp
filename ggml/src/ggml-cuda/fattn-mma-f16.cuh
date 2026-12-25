@@ -624,12 +624,14 @@ struct flash_attn_kv_rope_ahead : T_ahead {
 
     half2 * tile_T; // the turned values, [I, stride_T]
     const float * pos;
+    bool sorted; // see ggml_flash_attn_ext_set_rope
     uint32_t freq[8];
     int p[n];
     __align__(16) half2 v0[in_place ? n : 1][8]; // V of the pairs turned in place, put back before V is used
 
-    __device__ __forceinline__ void init(half2 * tile, const void * rope) {
+    __device__ __forceinline__ void init(half2 * tile, const void * rope, const bool rows_sorted) {
         tile_T = tile;
+        sorted = rows_sorted;
         const uint32_t * f = (const uint32_t *) rope;
         pos = (const float *) rope + 64;
         ggml_cuda_memcpy_1<16>(freq,     f + (threadIdx.x % 8)*8);
@@ -638,7 +640,7 @@ struct flash_attn_kv_rope_ahead : T_ahead {
 
     template <typename T_src>
     __device__ __forceinline__ void fetch(const T_src * KV, const int stride_KV, const int k_VKQ_0, const int32_t * indices) {
-        T_ahead::fetch(KV, stride_KV, k_VKQ_0, indices);
+        T_ahead::fetch(KV, stride_KV, k_VKQ_0, indices, sorted);
         const int tid = threadIdx.y*32 + threadIdx.x;
 #pragma unroll
         for (int l = 0; l < n; ++l) {
@@ -1655,7 +1657,7 @@ static __device__ __forceinline__ void flash_attn_ext_f16_process_tile(
     std::conditional_t<ggml_cuda_fattn_mma_kv_rope,
         flash_attn_kv_rope_ahead<nwarps*warp_size, nbatch_fa, stride_tile_K, ggml_cuda_fattn_mma_kv_rope_in_place(ncols), T_ahead_row>, T_ahead_row> ahead_K;
     if constexpr (ggml_cuda_fattn_mma_kv_rope) {
-        ahead_K.init(tile_KT, sinks_f);
+        ahead_K.init(tile_KT, sinks_f, slope == 2.0f);
     } else {
         GGML_UNUSED(tile_KT);
     }
@@ -2286,7 +2288,8 @@ static __global__ void flash_attn_ext_f16(
         const int32_t * indices = use_sparse ? sparse_indices + (int64_t(sequence % ne33)*iter_j + jt)*ne11 :
                                   KV_rows_ptr ? KV_rows_ptr + int64_t(sequence)*ne11 : nullptr;
 
-        const float slope = ncols2 == 1 ? get_alibi_slope(max_bias, zt_Q, n_head_log2, m0, m1) : 1.0f;
+        const float slope = ncols2 == 1 ? get_alibi_slope(max_bias, zt_Q, n_head_log2, m0, m1) :
+            ggml_cuda_fattn_mma_kv_rope && max_bias != 0.0f ? 2.0f : 1.0f; // 2: sorted rows. The mask is 0 or -inf, the factor does not matter
 
         // With rotation kb0_stop is not cut, process_tile skips the fully masked K/V blocks >= kb0_max.
         if (use_sparse) {
@@ -2340,7 +2343,8 @@ static __global__ void flash_attn_ext_f16(
     const int32_t * indices = use_sparse ? sparse_indices + (int64_t(sequence % ne33)*iter_j + jt)*ne11 :
                               KV_rows_ptr ? KV_rows_ptr + int64_t(sequence)*ne11 : nullptr;
 
-    const float slope = ncols2 == 1 ? get_alibi_slope(max_bias, zt_Q, n_head_log2, m0, m1) : 1.0f;
+    const float slope = ncols2 == 1 ? get_alibi_slope(max_bias, zt_Q, n_head_log2, m0, m1) :
+            ggml_cuda_fattn_mma_kv_rope && max_bias != 0.0f ? 2.0f : 1.0f; // 2: sorted rows. The mask is 0 or -inf, the factor does not matter
 
     if (use_sparse) {
         kb0_stop = min(kb0_stop, (KV_max[(sequence % ne33)*iter_j + jt] + nbatch_fa - 1) / nbatch_fa);

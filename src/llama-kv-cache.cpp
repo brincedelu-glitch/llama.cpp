@@ -353,8 +353,8 @@ llama_kv_cache::llama_kv_cache(
     }
 
     if (!ropes.empty()) {
-        fprintf(stderr, "llama_kv_cache: LLAMA_KV_FUSE=2: V only for %d layers, %s\n", (int) std::count_if(layers.begin(), layers.end(), // the benches look for it
-                    [](const kv_layer & layer) { return layer.rope != nullptr; }), ggml_type_name(type_k));
+        fprintf(stderr, "llama_kv_cache: LLAMA_KV_FUSE=2: V only for %d layers, %s%s\n", (int) std::count_if(layers.begin(), layers.end(), // the benches look for it
+                    [](const kv_layer & layer) { return layer.rope != nullptr; }), ggml_type_name(type_k), fused_sorted() ? ", sorted rows" : "");
     }
 
     if (reuse) {
@@ -1657,6 +1657,9 @@ ggml_tensor * llama_kv_cache::cpy_k(ggml_context * ctx, ggml_tensor * k_cur, ggm
     }
 
     // store the current K values into the cache
+    if (layers[ikv].rope && fused_sorted()) {
+        return ggml_set_rows_sorted(ctx, k, k_cur, k_idxs);
+    }
     return ggml_set_rows(ctx, k, k_cur, k_idxs);
 }
 
@@ -1771,6 +1774,14 @@ bool llama_kv_cache::is_prefix_visible(uint32_t n, const llama_ubatch & ubatch) 
     }
 
     return true;
+}
+
+bool llama_kv_cache::fused_sorted() {
+    static const bool sorted = [] {
+        const char * env = getenv("LLAMA_KV_FUSE_SORT");
+        return llama_kv_fuse_mode() == 2 && env != nullptr && atoi(env) != 0;
+    }();
+    return sorted;
 }
 
 ggml_tensor * llama_kv_cache::get_fused_rope(int32_t il) const {
@@ -3493,6 +3504,10 @@ uint32_t llama_kv_cache_context::get_n_mask_skip(const llama_ubatch & ubatch, co
     }
 
     return kv->is_prefix_visible(n_skip + 256, ubatch) ? n_skip : 0;
+}
+
+bool llama_kv_cache_context::fused_sorted() {
+    return llama_kv_cache::fused_sorted();
 }
 
 ggml_tensor * llama_kv_cache_context::get_fused_rope(int32_t il) const {

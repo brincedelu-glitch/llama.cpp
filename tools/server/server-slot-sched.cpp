@@ -625,6 +625,10 @@ std::string server_prompt_cache_disk_compat(const common_params & params, uint64
     const char * kv_fuse = getenv("LLAMA_KV_FUSE");
     if (kv_fuse && atoi(kv_fuse) == 2) {
         compat_add(buf, (uint32_t) 0x3245564b); // KVE2
+        const char * kv_sort = getenv("LLAMA_KV_FUSE_SORT");
+        if (kv_sort && atoi(kv_sort) != 0) {
+            compat_add(buf, (uint32_t) 0x53455645); // rows by field
+        }
     }
 
     for (const auto & lora : params.lora_adapters) {

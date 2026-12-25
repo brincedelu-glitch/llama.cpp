@@ -5703,6 +5703,23 @@ void ggml_compute_forward_get_rows(
     //}
 }
 
+// ggml_set_rows_sorted: 16 q5_0 blocks to the layout by field and back
+static constexpr int GGML_Q5_0_BLOCK_SIZE = 22; // block_q5_0: d (2 bytes), qh (4), qs (16)
+
+static void ggml_q5_0_sort(char * data, const bool sort) {
+    constexpr int n = 16;
+    char tmp[n*GGML_Q5_0_BLOCK_SIZE];
+    memcpy(tmp, data, sizeof(tmp));
+    for (int b = 0; b < n; ++b) {
+        const int block[3]  = { GGML_Q5_0_BLOCK_SIZE*b + 6, GGML_Q5_0_BLOCK_SIZE*b + 2, GGML_Q5_0_BLOCK_SIZE*b };
+        const int sorted[3] = { 16*b, 16*n + 4*b, 20*n + 2*b };
+        const int size[3]   = { 16, 4, 2 };
+        for (int f = 0; f < 3; ++f) {
+            memcpy(data + (sort ? sorted : block)[f], tmp + (sort ? block : sorted)[f], size[f]);
+        }
+    }
+}
+
 template<typename src_t, typename idx_t>
 static void ggml_compute_forward_set_rows_impl(
         const ggml_compute_params * params,
@@ -5782,6 +5799,12 @@ static void ggml_compute_forward_set_rows_impl(
                     }
                 } else {
                     GGML_ABORT("src0->type = %d (%s) not supported", src0->type, ggml_type_name(src0->type));
+                }
+
+                if (ggml_get_op_params_i32(dst, 0) == 1) {
+                    for (int64_t j = 0; j < nc/512; ++j) {
+                        ggml_q5_0_sort((char *) dst->data + i1*nb1 + i02*nb2 + i03*nb3 + j*16*GGML_Q5_0_BLOCK_SIZE, true);
+                    }
                 }
             }
         }
@@ -9114,6 +9137,8 @@ static void ggml_compute_forward_flash_attn_ext_f16_one_chunk(
 
         const int64_t mask_offs = ggml_get_op_params_i32(dst, 5); // columns before the first one of the mask, not masked
 
+        const bool rope_sorted = dst->src[8] && ggml_get_op_params_i32(dst, 6) != 0; // see ggml_flash_attn_ext_set_rope
+
         for (int64_t ic = ic_start; ic < ic_end; ++ic) {
             float mv = mp && ic >= mask_offs ? GGML_CPU_FP16_TO_FP32(mp[ic - mask_offs]) : 0.0f;
             if (bias_row) {
@@ -9137,6 +9162,12 @@ static void ggml_compute_forward_flash_attn_ext_f16_one_chunk(
                 // see ggml_flash_attn_ext_set_rope
                 const float    * pos  = (const float    *) dst->src[8]->data + 64;
                 const uint32_t * freq = (const uint32_t *) dst->src[8]->data;
+                char row[16*GGML_Q5_0_BLOCK_SIZE];
+                if (rope_sorted) {
+                    memcpy(row, k_data, sizeof(row));
+                    ggml_q5_0_sort(row, false);
+                    k_data = row;
+                }
                 v_to_float(k_data, V32, DK);
                 for (int i = 0; i < 64; ++i) {
                     const float angle = float(int32_t(uint32_t(int32_t(pos[ik1]))*freq[i]))*1.4629180792671596e-9f; // 2*pi/2^32
@@ -9181,6 +9212,12 @@ static void ggml_compute_forward_flash_attn_ext_f16_one_chunk(
             if (v->type == GGML_TYPE_F16) {
                 ggml_vec_mad_f16_f32(DV, VKQ32, (const ggml_fp16_t *) v_data, vs);
             } else if (v_to_float) {
+                char row[16*GGML_Q5_0_BLOCK_SIZE];
+                if (rope_sorted) {
+                    memcpy(row, v_data, sizeof(row));
+                    ggml_q5_0_sort(row, false);
+                    v_data = row;
+                }
                 v_to_float(v_data, V32, DV);
                 ggml_vec_mad_f32(DV, VKQ32, V32, vs);
             } else {

@@ -5734,14 +5734,31 @@ void ggml_flash_attn_ext_set_mask_offs(
 
 void ggml_flash_attn_ext_set_rope(
         struct ggml_tensor * a,
-        struct ggml_tensor * rope) {
+        struct ggml_tensor * rope,
+        bool                 sorted) {
     GGML_ASSERT(a->op == GGML_OP_FLASH_ATTN_EXT);
     GGML_ASSERT(!a->src[4] && !a->src[6]);
     GGML_ASSERT(a->src[1]->ne[0] == 512 && a->src[1]->ne[3] == 1);
     GGML_ASSERT(ggml_are_same_shape(a->src[1], a->src[2]) && ggml_are_same_stride(a->src[1], a->src[2]) && a->src[1]->type == a->src[2]->type);
     GGML_ASSERT(rope->type == GGML_TYPE_F32 && ggml_is_contiguous(rope) && rope->ne[0] == 1 && rope->ne[1] >= 64 + a->src[1]->ne[1]);
 
+    GGML_ASSERT(!sorted || a->src[1]->type == GGML_TYPE_Q5_0);
+
     a->src[8] = rope;
+    ggml_set_op_params_i32(a, 6, sorted);
+}
+
+struct ggml_tensor * ggml_set_rows_sorted(
+        struct ggml_context * ctx,
+        struct ggml_tensor  * a,
+        struct ggml_tensor  * b,
+        struct ggml_tensor  * c) {
+    GGML_ASSERT(a->type == GGML_TYPE_Q5_0 && a->ne[0] % 512 == 0);
+
+    struct ggml_tensor * result = ggml_set_rows(ctx, a, b, c);
+    ggml_set_op_params_i32(result, 0, 1);
+
+    return result;
 }
 
 void ggml_flash_attn_ext_set_sinks(
