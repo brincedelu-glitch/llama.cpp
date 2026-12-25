@@ -622,7 +622,7 @@ struct flash_attn_load_tile_q45_0_block {
 
 // Same as flash_attn_load_tile_q45_0_block::load for a whole row (J == D) without OOB check, in two steps: fetch issues the global loads early,
 // store waits for them, converts the blocks and writes them to the tile. The latency is hidden by the work in between.
-template <int warp_size, int nwarps, int I, int J, int stride_tile, typename T_src>
+template <int warp_size, int nwarps, int I, int J, int stride_tile, typename T_src, bool sorted = false>
 struct flash_attn_q45_0_ahead {
     static constexpr int nthreads = nwarps*warp_size;
     static constexpr int bpr      = J / QK4_0;
@@ -636,22 +636,19 @@ struct flash_attn_q45_0_ahead {
     half d[n];
 
     __device__ __forceinline__ void fetch(
-            const T_src * const __restrict__ KV, const int stride_KV, const int k_VKQ_0, const int32_t * const __restrict__ indices,
-            const bool sorted = false) {
+            const T_src * const __restrict__ KV, const int stride_KV, const int k_VKQ_0, const int32_t * const __restrict__ indices) {
         const int tid = threadIdx.y*warp_size + threadIdx.x;
 #pragma unroll
         for (int l = 0; l < n; ++l) {
             const int t = l*nthreads + tid;
             const int64_t i_KV = indices ? max(indices[k_VKQ_0 + t/bpr], 0) : k_VKQ_0 + t/bpr;
-            if constexpr (is_q5 && bpr == 16) {
-                if (sorted) {
-                    // see ggml_flash_attn_ext_set_rope
-                    const char * row = (const char *) (KV + i_KV*stride_KV);
-                    ggml_cuda_memcpy_1<16>(q[l],   row       + 16*(t%bpr));
-                    ggml_cuda_memcpy_1< 4>(&qh[l], row + 256 +  4*(t%bpr));
-                    ggml_cuda_memcpy_1< 2>(&d[l],  row + 320 +  2*(t%bpr));
-                    continue;
-                }
+            if constexpr (sorted) {
+                // see ggml_flash_attn_ext_set_rope. Not a choice at run time: with both loads in the kernel, the prompt processing was up to 3 % slower
+                const char * row = (const char *) (KV + i_KV*stride_KV);
+                ggml_cuda_memcpy_1<16>(q[l],   row       + 16*(t%bpr));
+                ggml_cuda_memcpy_1< 4>(&qh[l], row + 256 +  4*(t%bpr));
+                ggml_cuda_memcpy_1< 2>(&d[l],  row + 320 +  2*(t%bpr));
+                continue;
             }
             const T_src * x = KV + i_KV*stride_KV + t%bpr;
             ggml_cuda_memcpy_1<16, 2>(q[l], x->qs);
@@ -1279,9 +1276,7 @@ void launch_fattn(
     memcpy(&max_bias,      (const float *) KQV->op_params + 1, sizeof(float));
     memcpy(&logit_softcap, (const float *) KQV->op_params + 2, sizeof(float));
 
-    if (rope) {
-        max_bias = ggml_get_op_params_i32(KQV, 6) != 0 ? 1.0f : 0.0f; // the kernels that turn K get the layout of the rows instead of ALiBi
-    }
+    GGML_ASSERT(!rope || ggml_get_op_params_i32(KQV, 6) == 1); // the kernels that turn K only read sorted rows
 
     if (logit_softcap != 0.0f) {
         scale /= logit_softcap;

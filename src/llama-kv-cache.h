@@ -251,7 +251,7 @@ public:
     // LLAMA_KV_FUSE=2: the frequencies and positions that ggml_flash_attn_ext_set_rope needs, see kv_layer. nullptr otherwise
     ggml_tensor * get_fused_rope(int32_t il) const;
 
-    // LLAMA_KV_FUSE_SORT=1 with LLAMA_KV_FUSE=2: layout of the rows, see ggml_flash_attn_ext_set_rope
+    // LLAMA_KV_FUSE=2: layout of the rows, see ggml_flash_attn_ext_set_rope
     static bool fused_sorted();
 
     // LLAMA_KV_FUSE=2: the first RoPE factors of the model
@@ -503,7 +503,7 @@ public:
     // LLAMA_KV_FUSE=2: the frequencies and positions that ggml_flash_attn_ext_set_rope needs, see kv_layer. nullptr otherwise
     ggml_tensor * get_fused_rope(int32_t il) const;
 
-    // LLAMA_KV_FUSE_SORT=1 with LLAMA_KV_FUSE=2: layout of the rows, see ggml_flash_attn_ext_set_rope
+    // LLAMA_KV_FUSE=2: layout of the rows, see ggml_flash_attn_ext_set_rope
     static bool fused_sorted();
 
     // LLAMA_KV_FUSE=2: the first RoPE factors of the model

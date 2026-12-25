@@ -1777,11 +1777,7 @@ bool llama_kv_cache::is_prefix_visible(uint32_t n, const llama_ubatch & ubatch) 
 }
 
 bool llama_kv_cache::fused_sorted() {
-    static const bool sorted = [] {
-        const char * env = getenv("LLAMA_KV_FUSE_SORT");
-        return llama_kv_fuse_mode() == 2 && env != nullptr && atoi(env) != 0;
-    }();
-    return sorted;
+    return llama_kv_fuse_mode() == 2;
 }
 
 ggml_tensor * llama_kv_cache::get_fused_rope(int32_t il) const {
