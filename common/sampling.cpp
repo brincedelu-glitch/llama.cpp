@@ -8,12 +8,17 @@
 #include "ggml.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <climits>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <random>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -72,6 +77,134 @@ static void common_collect_top_k(const float * logits, int n_vocab, int k, std::
         visit(i);
     }
 }
+
+// [experiment] LLAMA_FAST_VERIFY=1: when several drafted tokens are verified, two helper threads collect the top-k of the next rows
+// while this thread samples the current one. Each row gives the same candidates as without the helpers.
+struct common_top_k_rows {
+    static constexpr int N_MAX = 64;
+
+    enum row_state { ROW_FREE, ROW_BUSY, ROW_DONE };
+
+    struct row {
+        const float *                 logits = nullptr;
+        std::vector<llama_token_data> top;
+        std::atomic<int>              state{ROW_DONE};
+    };
+
+    row rows[N_MAX];
+    std::atomic<int> n_rows{0};
+    std::atomic<int> n_active{0}; // helpers that may look at the rows
+    int n_vocab = 0;
+    int k       = 0;
+
+    std::mutex               mutex;
+    std::condition_variable  cv;
+    uint64_t                 job  = 0;
+    bool                     stop = false;
+    std::vector<std::thread> helpers;
+
+    static bool enabled() {
+        static const bool res = [] {
+            const char * env = getenv("LLAMA_FAST_VERIFY");
+            return env != nullptr && atoi(env) != 0 && (atoi(env) == 2 || std::thread::hardware_concurrency() >= 6); // 2: for tests
+        }();
+        return res;
+    }
+
+    common_top_k_rows() {
+        for (int t = 0; t < 2; ++t) {
+            helpers.emplace_back([this] {
+                uint64_t seen = 0;
+                std::unique_lock<std::mutex> lock(mutex);
+                while (true) {
+                    cv.wait(lock, [&] { return stop || job != seen; });
+                    if (stop) {
+                        return;
+                    }
+                    seen = job;
+                    n_active.fetch_add(1);
+                    lock.unlock();
+                    const int n = n_rows.load();
+                    for (int i = 1; i < n; ++i) { // the caller takes the first row
+                        compute(rows[i]);
+                    }
+                    n_active.fetch_sub(1);
+                    lock.lock();
+                }
+            });
+        }
+    }
+
+    ~common_top_k_rows() {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            stop = true;
+        }
+        cv.notify_all();
+        for (auto & t : helpers) {
+            t.join();
+        }
+    }
+
+    void compute(row & r) {
+        int expected = ROW_FREE;
+        if (r.state.compare_exchange_strong(expected, ROW_BUSY)) {
+            common_collect_top_k(r.logits, n_vocab, k, r.top);
+            r.state.store(ROW_DONE);
+        }
+    }
+
+    // no job is running when this is called, see end()
+    void begin(const std::vector<const float *> & logits, int n_vocab_, int k_) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            n_vocab = n_vocab_;
+            k       = k_;
+            for (size_t i = 0; i < logits.size(); ++i) {
+                rows[i].logits = logits[i];
+                rows[i].state.store(ROW_FREE);
+            }
+            n_rows.store((int) logits.size());
+            ++job;
+        }
+        cv.notify_all();
+    }
+
+    bool take(const float * logits, int n_vocab_, int k_, std::vector<llama_token_data> & out) {
+        if (n_vocab_ != n_vocab || k_ != k) {
+            return false;
+        }
+        for (int i = 0; i < n_rows.load(); ++i) {
+            if (rows[i].logits == logits) {
+                compute(rows[i]);
+                while (rows[i].state.load() != ROW_DONE) {
+                    std::this_thread::yield();
+                }
+                out = rows[i].top;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // after this no helper reads the logits
+    void end() {
+        // a helper that wakes up late sees no rows
+        std::unique_lock<std::mutex> lock(mutex);
+        const int n = n_rows.exchange(0);
+        for (int i = 0; i < n; ++i) {
+            int expected = ROW_FREE;
+            rows[i].state.compare_exchange_strong(expected, ROW_DONE);
+        }
+        lock.unlock();
+        while (n_active.load() != 0) {
+            std::this_thread::yield();
+        }
+        for (int i = 0; i < n; ++i) {
+            rows[i].logits = nullptr;
+        }
+    }
+};
 
 // the ring buffer works similarly to std::deque, but with a fixed capacity
 // TODO: deduplicate with llama-impl.h
@@ -185,6 +318,10 @@ struct common_sampler {
     // number of logits that the chain needs, 0 if it needs all of them, see common_sampler_n_top
     int32_t n_top = 0;
 
+    // created on first use, see LLAMA_FAST_VERIFY
+    std::shared_ptr<common_top_k_rows> top_rows;
+    bool                               top_rows_active = false;
+
     void reset() {
         prev.clear();
 
@@ -217,7 +354,9 @@ struct common_sampler {
             const auto * logits = llama_get_logits_ith(ctx, idx);
             GGML_ASSERT(logits != nullptr);
             if (allow_top && n_top > 0 && n_top < n_vocab) {
-                common_collect_top_k(logits, n_vocab, n_top, cur);
+                if (!top_rows_active || !top_rows->take(logits, n_vocab, n_top, cur)) {
+                    common_collect_top_k(logits, n_vocab, n_top, cur);
+                }
             } else {
                 cur.resize(n_vocab);
                 for (llama_token token_id = 0; token_id < n_vocab; token_id++) {
@@ -558,6 +697,7 @@ struct common_sampler * common_sampler_init(
         // mix it, the chain and the draft are seeded from this one too
         /* .rng     = */ std::mt19937(llama_sampler_get_seed(chain) ^ 0x9e3779b9u),
         /* .n_top   = */ n_top,
+        /* .top_rows = */ {},
     };
 
     return result;
@@ -643,6 +783,7 @@ struct common_sampler * common_sampler_clone(common_sampler * gsmpl) {
         /* .cur_p   = */ gsmpl->cur_p,
         /* .rng     = */ gsmpl->rng,
         /* .n_top   = */ gsmpl->n_top,
+        /* .top_rows = */ {},
     };
 }
 
@@ -810,8 +951,45 @@ llama_token common_sampler_sample(struct common_sampler * gsmpl, struct llama_co
     return id;
 }
 
+// for the time of a verification, let the helper threads collect the top-k of the rows
+struct common_top_k_rows_guard {
+    common_sampler * gsmpl;
+
+    common_top_k_rows_guard(common_sampler * gsmpl, llama_context * ctx, const std::vector<int> & idxs) : gsmpl(gsmpl) {
+        const int n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(llama_get_model(ctx)));
+        if (!common_top_k_rows::enabled() || gsmpl->n_top <= 0 || gsmpl->n_top >= n_vocab || idxs.size() < 2 || idxs.size() > common_top_k_rows::N_MAX) {
+            return;
+        }
+        std::vector<const float *> logits;
+        for (const int idx : idxs) {
+            if (llama_get_sampled_probs_ith(ctx, idx) || llama_get_sampled_logits_ith(ctx, idx)) {
+                return;
+            }
+            const float * l = llama_get_logits_ith(ctx, idx);
+            if (l == nullptr) {
+                return;
+            }
+            logits.push_back(l);
+        }
+        if (!gsmpl->top_rows) {
+            gsmpl->top_rows = std::make_shared<common_top_k_rows>();
+        }
+        gsmpl->top_rows->begin(logits, n_vocab, gsmpl->n_top);
+        gsmpl->top_rows_active = true;
+    }
+
+    ~common_top_k_rows_guard() {
+        if (gsmpl->top_rows_active) {
+            gsmpl->top_rows->end();
+            gsmpl->top_rows_active = false;
+        }
+    }
+};
+
 std::vector<llama_token> common_sampler_sample_and_accept_n(struct common_sampler * gsmpl, struct llama_context * ctx, const std::vector<int> & idxs, const llama_tokens & draft, bool grammar_first) {
     GGML_ASSERT(idxs.size() == draft.size() + 1 && "idxs.size() must be draft.size() + 1");
+
+    common_top_k_rows_guard rows_guard(gsmpl, ctx, idxs);
 
     std::vector<llama_token> result;
     result.reserve(idxs.size());
@@ -859,6 +1037,8 @@ static float prob_of(const llama_token_data * data, size_t n, llama_token id) {
 std::vector<llama_token> common_sampler_sample_and_accept_n_rejection(struct common_sampler * gsmpl, struct llama_context * ctx, const std::vector<int> & idxs, const llama_tokens & draft, const std::vector<std::vector<llama_token_data>> & draft_q, bool grammar_first) {
     GGML_ASSERT(idxs.size()    == draft.size() + 1 && "idxs.size() must be draft.size() + 1");
     GGML_ASSERT(draft_q.size() == draft.size() && "draft_q must have one entry per draft token");
+
+    common_top_k_rows_guard rows_guard(gsmpl, ctx, idxs);
 
     std::vector<llama_token> result;
     result.reserve(idxs.size());

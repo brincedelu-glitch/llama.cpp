@@ -1512,6 +1512,15 @@ static bool mmq_few_use_fp4(const ggml_type type, const ggml_prec prec_requested
     return ggml_cuda_mmq_get_prec_src1(type, prec_requested == GGML_PREC_UNDEFINED ? GGML_PREC_Q8 : prec_requested, cc) == GGML_PREC_Q4;
 }
 
+// [experiment] see ggml_backend_cuda_context::mmq_few_shared
+static bool mmq_few_share_src1() {
+    static const bool enabled = [] {
+        const char * env = getenv("GGML_CUDA_MMQ_FEW_SHARE");
+        return env != nullptr && atoi(env) != 0;
+    }();
+    return enabled;
+}
+
 void ggml_cuda_mul_mat_q_few(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
         const ggml_cuda_mm_fusion_args_host * fusion) {
     GGML_TENSOR_BINARY_OP_LOCALS;
@@ -1568,6 +1577,7 @@ void ggml_cuda_mul_mat_q_few(ggml_backend_cuda_context & ctx, const ggml_tensor 
 
     ggml_cuda_pool_alloc<int>  pairs(ctx.pool());
     ggml_cuda_pool_alloc<int4> src1_q(ctx.pool());
+    int4 * src1_q_d = nullptr;
     int npairs_max = 0;
     if (ids) {
         GGML_ASSERT(ids->type == GGML_TYPE_I32);
@@ -1589,42 +1599,66 @@ void ggml_cuda_mul_mat_q_few(ggml_backend_cuda_context & ctx, const ggml_tensor 
         quantize_mmq_few_id_q8_1_cuda(src1->data, src1->type, (const int32_t *) ids->data, src1_q.get(), pairs.get(), mmq_few_ds_layout(src0->type),
             ne00, nb11/nb10, nb12/nb10, ne11, ne02, n_expert_used, n_tokens, ids->nb[1]/sizeof(int32_t), npairs_max,
             dst->data, ne0, nb1/nb0, nb2/nb0, dst->type, stream);
+        src1_q_d = src1_q.get();
     } else {
         GGML_ASSERT(ne11 <= MMQ_FEW_MAX_NCG*MMQ_FEW_NCOLS);
         GGML_ASSERT(ne12 % ne02 == 0 && ne13 % ne03 == 0);
 
-        src1_q.alloc(int64_t(ne12)*ne13*nunits*ncg*MMQ_FEW_Q8_1_INT4);
-        quantize_mmq_few_q8_1_cuda(src1->data, src1->type, src1_q.get(), mmq_few_ds_layout(src0->type), src0->type == GGML_TYPE_NVFP4,
-            ne10, nb11/nb10, nb12/nb10, nb13/nb10, ne11, ne12, ne13, stream);
+        const size_t n_q      = int64_t(ne12)*ne13*nunits*ncg*MMQ_FEW_Q8_1_INT4;
+        const auto   layout   = mmq_few_ds_layout(src0->type);
+        const int    part     = layout == MMQ_Q8_1_DS_LAYOUT_D4 ? 0 : 1;
+        const bool   share    = mmq_few_share_src1() && src0->type != GGML_TYPE_NVFP4;
+        bool         quantize = true;
+        if (share) {
+            auto & sh = ctx.mmq_few_shared;
+            if (sh.src1 != src1 || sh.stream_no != ctx.curr_stream_no || sh.n != n_q) {
+                // free before the new allocation, the pool can need the reverse order
+                ctx.mmq_few_shared_clear();
+                sh.q.alloc(ctx.pool(), 2*n_q);
+                sh.src1      = src1;
+                sh.stream_no = ctx.curr_stream_no;
+                sh.n         = n_q;
+            }
+            quantize       = !sh.written[part];
+            sh.written[part] = true;
+            src1_q_d       = sh.q.get() + (part ? n_q : 0);
+        } else {
+            src1_q.alloc(n_q);
+            src1_q_d = src1_q.get();
+        }
+        if (quantize) {
+            quantize_mmq_few_q8_1_cuda(src1->data, src1->type, src1_q_d, layout, src0->type == GGML_TYPE_NVFP4,
+                ne10, nb11/nb10, nb12/nb10, nb13/nb10, ne11, ne12, ne13, stream);
+        }
     }
 
     switch (src0->type) {
         case GGML_TYPE_Q8_0:
-            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_Q8_0>(src0, src1, dst, src1_q.get(), nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
+            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_Q8_0>(src0, src1, dst, src1_q_d, nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
             break;
         case GGML_TYPE_Q3_K:
-            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_Q3_K>(src0, src1, dst, src1_q.get(), nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
+            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_Q3_K>(src0, src1, dst, src1_q_d, nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
             break;
         case GGML_TYPE_Q4_K:
-            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_Q4_K>(src0, src1, dst, src1_q.get(), nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
+            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_Q4_K>(src0, src1, dst, src1_q_d, nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
             break;
         case GGML_TYPE_Q5_K:
-            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_Q5_K>(src0, src1, dst, src1_q.get(), nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
+            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_Q5_K>(src0, src1, dst, src1_q_d, nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
             break;
         case GGML_TYPE_Q6_K:
-            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_Q6_K>(src0, src1, dst, src1_q.get(), nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
+            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_Q6_K>(src0, src1, dst, src1_q_d, nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
             break;
         case GGML_TYPE_IQ3_S:
-            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_IQ3_S>(src0, src1, dst, src1_q.get(), nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
+            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_IQ3_S>(src0, src1, dst, src1_q_d, nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
             break;
         case GGML_TYPE_IQ4_NL:
-            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_IQ4_NL>(src0, src1, dst, src1_q.get(), nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
+            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_IQ4_NL>(src0, src1, dst, src1_q_d, nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
             break;
         case GGML_TYPE_IQ4_XS:
-            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_IQ4_XS>(src0, src1, dst, src1_q.get(), nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
+            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_IQ4_XS>(src0, src1, dst, src1_q_d, nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
             break;
         case GGML_TYPE_NVFP4:
-            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_NVFP4>(src0, src1, dst, src1_q.get(), nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
+            launch_mul_mat_q_few_switch_ncg<GGML_TYPE_NVFP4>(src0, src1, dst, src1_q_d, nullptr, x_scale_d, pairs.get(), npairs_max, ncg, stream);
             break;
         default:
             GGML_ABORT("unsupported type for few-row MMQ");

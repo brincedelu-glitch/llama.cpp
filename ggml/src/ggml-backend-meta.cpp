@@ -135,7 +135,7 @@ static void ggml_backend_meta_device_get_props(ggml_backend_dev_t dev, ggml_back
         /* .buffer_from_host_ptr  = */ false, // Not implemented.
         /* .events                = */ false, // Not implemented.
         /* .mmap_support          = */ true,
-        /* .fast_async_host_input = */ false,
+        /* .fast_async_host_input = */ true,
     };
     for (ggml_backend_dev_t simple_dev : meta_dev_ctx->simple_devs) {
         ggml_backend_dev_props tmp_props;
@@ -145,6 +145,7 @@ static void ggml_backend_meta_device_get_props(ggml_backend_dev_t dev, ggml_back
         props->caps.buffer_from_host_ptr = props->caps.buffer_from_host_ptr && tmp_props.caps.buffer_from_host_ptr;
         props->caps.events               = props->caps.events               && tmp_props.caps.events;
         props->caps.mmap_support         = props->caps.mmap_support         && tmp_props.caps.mmap_support;
+        props->caps.fast_async_host_input = props->caps.fast_async_host_input && tmp_props.caps.fast_async_host_input;
     }
 }
 
@@ -2174,7 +2175,18 @@ static void ggml_backend_meta_free(ggml_backend_t backend) {
     delete backend;
 }
 
+static void ggml_backend_meta_flush_held(ggml_backend_meta_context * backend_ctx);
+
+bool ggml_backend_meta_is_mirrored(const ggml_tensor * tensor) {
+    ggml_backend_buffer_t buf = tensor->view_src ? tensor->view_src->buffer : tensor->buffer;
+    return buf != nullptr && ggml_backend_buffer_is_meta(buf) && ggml_is_contiguous(tensor) &&
+        ggml_backend_meta_get_split_state(tensor, /*assume_sync =*/ false).axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED;
+}
+
 static void ggml_backend_meta_set_tensor_async(ggml_backend_t backend, ggml_tensor * tensor, const void * data, size_t offset, size_t size) {
+    // the held graph may still have to read the previous data of this tensor
+    ggml_backend_meta_flush_held((ggml_backend_meta_context *) backend->context);
+
     const size_t n_backends = ggml_backend_meta_n_backends(backend);
     GGML_ASSERT(offset == 0);
     GGML_ASSERT(ggml_is_contiguous(tensor));
@@ -2284,15 +2296,18 @@ static void ggml_backend_meta_get_tensor_async(ggml_backend_t backend, const ggm
 
 static enum ggml_status ggml_backend_meta_submit(ggml_backend_meta_context * backend_ctx, size_t i_end);
 
-static void ggml_backend_meta_synchronize(ggml_backend_t backend) {
-    const size_t n_backends = ggml_backend_meta_n_backends(backend);
-    ggml_backend_meta_context * backend_ctx = (ggml_backend_meta_context *) backend->context;
+static void ggml_backend_meta_flush_held(ggml_backend_meta_context * backend_ctx) {
     if (backend_ctx->lanes && backend_ctx->lanes->held == backend_ctx) {
         // no other graph came to be launched with this one
         backend_ctx->lanes->held = nullptr;
         const ggml_status status = ggml_backend_meta_submit(backend_ctx, backend_ctx->n_subgraphs);
         GGML_ASSERT(status == GGML_STATUS_SUCCESS);
     }
+}
+
+static void ggml_backend_meta_synchronize(ggml_backend_t backend) {
+    const size_t n_backends = ggml_backend_meta_n_backends(backend);
+    ggml_backend_meta_flush_held((ggml_backend_meta_context *) backend->context);
     for (size_t i = 0; i < n_backends; i++) {
         ggml_backend_synchronize(ggml_backend_meta_simple_backend(backend, i));
     }

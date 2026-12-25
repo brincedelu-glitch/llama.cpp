@@ -2976,6 +2976,7 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend, 
 
     // [TAG_CONVERT_SCRATCH]
     cuda_ctx->convert_scratch_clear();
+    cuda_ctx->mmq_few_shared_clear();
 
     return GGML_STATUS_SUCCESS;
 }

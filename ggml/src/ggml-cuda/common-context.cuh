@@ -213,6 +213,26 @@ struct ggml_backend_cuda_context {
         convert_written.clear();
     }
 
+    // [experiment] GGML_CUDA_MMQ_FEW_SHARE=1: the last src1 that the few-row MMQ quantized in the current graph_compute call, for the next
+    // MUL_MATs that read the same src1. The buffer has one part per value order (MMQ_FEW ds layout), src1 is nullptr when it is not valid.
+    struct mmq_few_shared_src1 {
+        const ggml_tensor *        src1      = nullptr;
+        int                        stream_no = 0;
+        size_t                     n         = 0;
+        bool                       written[2] = {false, false};
+        ggml_cuda_pool_alloc<int4> q;
+    } mmq_few_shared;
+
+    void mmq_few_shared_clear() {
+        if (mmq_few_shared.q.ptr != nullptr) {
+            mmq_few_shared.q.pool->free(mmq_few_shared.q.ptr, mmq_few_shared.q.actual_size);
+            mmq_few_shared.q.ptr = nullptr;
+        }
+        mmq_few_shared.src1       = nullptr;
+        mmq_few_shared.written[0] = false;
+        mmq_few_shared.written[1] = false;
+    }
+
 #ifdef USE_CUDA_GRAPH
     // Map from first_node_ptr to cuda_graph - allows multiple graphs per context
     // when the computation is split across CPU/GPU (e.g., with --n-cpu-moe)
