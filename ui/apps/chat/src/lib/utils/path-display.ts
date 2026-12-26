@@ -31,14 +31,14 @@ export function abbreviateWorkingDir(
 
 	if (isTildePath(path)) return path;
 
-	if (!home) return lastPathSegment(path);
+	if (!home) return lastPathSegment(path) || path;
 
 	if (path === home) return HOME_TILDE;
 
 	if (path.startsWith(home + PATH_SEPARATOR))
 		return HOME_TILDE_PREFIX + path.slice(home.length + 1);
 
-	return lastPathSegment(path);
+	return lastPathSegment(path) || path;
 }
 
 // Unlike abbreviateWorkingDir, paths outside `home` are returned

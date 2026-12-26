@@ -35,6 +35,7 @@ import { chatStore } from '#lib/stores/chat/index.svelte.ts';
 import { conversationsStore } from '#lib/stores/conversations/index.svelte.ts';
 import { groupsStore } from '#lib/stores/groups.svelte.ts';
 import { settingsStore } from '#lib/stores/settings/index.svelte.ts';
+import { toolsStore } from '#lib/stores/tools.svelte.ts';
 import { sleep } from '#lib/utils/sleep.ts';
 import { textHash } from '#lib/utils/text-hash.ts';
 import { uuid } from '#lib/utils/uuid.ts';
@@ -460,6 +461,8 @@ class ConversationSyncStore {
 					this.pushSoon(PUSH_RETRY_MS);
 				});
 				this.settle();
+				// the house may have been updated while the link was down
+				toolsStore.markServerToolsStale();
 				void this.tell();
 
 				break;

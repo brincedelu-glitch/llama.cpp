@@ -7,7 +7,7 @@
  * resolvePermission/resolveContinue. Owned by agenticStore, no host coupling.
  */
 
-import { ToolPermissionDecision } from '#lib/enums/index.ts';
+import { ToolPermissionDecision, ToolPermissionMode, ToolSource } from '#lib/enums/index.ts';
 // direct imports between stores, not via the barrel, to avoid circular deps
 import { conversationsStore } from '#lib/stores/conversations/index.svelte.ts';
 import { permissionsStore } from '#lib/stores/permissions.svelte.ts';
@@ -17,6 +17,7 @@ import type {
 	PendingPermissionRequest,
 	SteeringMessage
 } from '#lib/types/index.ts';
+import { SEND_FILE_TOOL } from '#lib/utils/sent-file.ts';
 import { SvelteMap } from 'svelte/reactivity';
 
 export class AgenticGates {
@@ -140,13 +141,14 @@ export class AgenticGates {
 		// the run's own conversation decides, not the one on screen: a run goes on in the background
 		const conversation =
 			conversationsStore.conversations.find((c) => c.id === conversationId) ?? null;
+		const mode = conversationsStore.preferences.permissionMode(conversation);
+		// handing the user a file of their own changes nothing: only "always ask" asks for it
+		const isSendingFile =
+			mode === ToolPermissionMode.AUTO &&
+			toolName === SEND_FILE_TOOL &&
+			toolsStore.getToolSource(toolName) === ToolSource.SERVER;
 
-		if (
-			permissionsStore.runsWithoutAsking(
-				permissionKey,
-				conversationsStore.preferences.permissionMode(conversation)
-			)
-		) {
+		if (isSendingFile || permissionsStore.runsWithoutAsking(permissionKey, mode)) {
 			return ToolPermissionDecision.ONCE;
 		}
 

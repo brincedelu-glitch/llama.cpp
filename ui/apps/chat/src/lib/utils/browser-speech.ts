@@ -7,6 +7,8 @@ export interface BrowserSpeechRecognition extends EventTarget {
 	processLocally?: boolean;
 	/** How demanding the speech is, where the browser tells one from another */
 	quality?: SpeechQuality;
+	/** The microphone is open and what is said from now on is heard */
+	onaudiostart: (() => void) | null;
 	onend: (() => void) | null;
 	onerror: ((event: { error: string }) => void) | null;
 	onresult: ((event: { results: SpeechResults }) => void) | null;

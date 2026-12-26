@@ -4,6 +4,7 @@
 	import { parseExecShellCommandMeta } from './ChatMessage/ChatMessageToolCall/parsers/exec-shell-command';
 	import { setToolCallElapsedContext } from './ChatMessage/ChatMessageToolCall/tool-call-elapsed';
 	import ChatMessageReasoningBlock from './ChatMessageReasoningBlock.svelte';
+	import ChatMessageSentFile from './ChatMessageSentFile.svelte';
 	import { groupToolCallRuns, isToolCallStep } from '@ggml-org/llama-harness';
 	import {
 		ChatMessageActionCardContinueRequest,
@@ -30,6 +31,7 @@
 		isSectionExpandedByDefault,
 		showsReplyStatus
 	} from '#lib/utils/index.ts';
+	import { parseSentFile } from '#lib/utils/sent-file.ts';
 
 	interface Props {
 		message: DatabaseMessage;
@@ -296,6 +298,13 @@
 			turns: 1
 		};
 	}
+
+	/** The files a call, or a run of them, handed to the user. */
+	function sentFiles(item: TraceItem) {
+		return (Array.isArray(item) ? item : [item])
+			.map((index) => parseSentFile(sections[index].toolName, sections[index].toolResult))
+			.filter((file) => file !== null);
+	}
 </script>
 
 {#snippet renderSection(section: AgenticSection, index: number, inOpenGroup = false)}
@@ -351,6 +360,10 @@
 {#snippet renderItems(items: TraceItem[])}
 	{#each items as item (Array.isArray(item) ? `g${item[0]}` : item)}
 		{@render renderItem(item)}
+
+		{#each sentFiles(item) as file (file.id)}
+			<ChatMessageSentFile conversationId={message.convId} {file} />
+		{/each}
 	{/each}
 {/snippet}
 

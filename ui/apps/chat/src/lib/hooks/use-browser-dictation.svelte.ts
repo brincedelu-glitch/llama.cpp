@@ -20,6 +20,7 @@ import {
 	speechText
 } from '#lib/utils/browser-speech.ts';
 import { punctuateSpeech } from '#lib/utils/spoken-punctuation.ts';
+import { openVoiceMeter, type VoiceMeter } from '#lib/utils/voice-meter.ts';
 import { onDestroy } from 'svelte';
 import { toast } from 'svelte-sonner';
 
@@ -33,13 +34,18 @@ const MESSAGE = {
 	offline: "The browser's speech service can't be reached.",
 	useOnline: 'Use online'
 };
-
 /** Recognition ends by itself after a silence; one that ends at once, this often, is broken. */
 const SHORT_SESSION_MS = 500;
 const MAX_SHORT_SESSIONS = 3;
-
 /** How long the last words may take to come once dictation is stopped. */
 const FINISH_TIMEOUT_MS = 2000;
+/** A session that has not opened the microphone by then, or heard nothing of this much voice, is deaf. */
+const OPEN_TIMEOUT_MS = 4000;
+const UNHEARD_VOICE_MS = 1800;
+/** How often a deaf session is replaced before it is left to itself. */
+const MAX_REVIVALS = 2;
+/** How long a session that is dropped may take to say it ended. */
+const DROP_TIMEOUT_MS = 800;
 
 type State = 'idle' | 'starting' | 'listening' | 'finishing';
 
@@ -61,6 +67,10 @@ export function useBrowserDictation(target: DictationTarget) {
 	// bumped when a dictation ends, so what is still on its way is dropped
 	let run = 0;
 	let finishTimer: ReturnType<typeof setTimeout> | undefined;
+	// hears whether someone speaks, to notice a session that listens and recognises nothing
+	let meter: VoiceMeter | null = null;
+	let revivals = 0;
+	let watchTimer: ReturnType<typeof setTimeout> | undefined;
 
 	/** Whether it can listen on this computer, in the best quality there is. */
 	async function prepareLocal(Speech: BrowserSpeechRecognitionClass): Promise<boolean> {
@@ -142,6 +152,17 @@ export function useBrowserDictation(target: DictationTarget) {
 			}
 		}
 
+		// opened first and kept open: the session then starts on a microphone that is already awake
+		const opened = await openVoiceMeter();
+
+		if (id !== run) {
+			opened?.close();
+
+			return;
+		}
+
+		meter = opened;
+		revivals = 0;
 		heard = [];
 		before = target.getValue().slice(0, target.getCaretOffset());
 		caret = target.getCaretOffset();
@@ -172,6 +193,32 @@ export function useBrowserDictation(target: DictationTarget) {
 		const startedAt = Date.now();
 
 		let failure: string | null = null;
+		let hasResult = false;
+		let isDropped = false;
+
+		/** Replaces a deaf session, as turning the microphone off and on again does. */
+		const revive = (why: string) => {
+			if (id !== run || recognition !== session || state === 'finishing') return;
+
+			if (isDropped || hasResult || revivals >= MAX_REVIVALS) return;
+
+			revivals++;
+			isDropped = true;
+			state = 'starting';
+			console.info(`[dictation] ${why}: listening again (${revivals}/${MAX_REVIVALS})`);
+			clearTimeout(watchTimer);
+			watchTimer = setTimeout(next, DROP_TIMEOUT_MS);
+			session.abort();
+		};
+		const next = () => {
+			clearTimeout(watchTimer);
+
+			if (id === run && recognition === session) listen(Speech, id, online, shortSessions);
+		};
+
+		clearTimeout(watchTimer);
+		watchTimer = setTimeout(() => revive('the microphone did not open'), OPEN_TIMEOUT_MS);
+		meter?.unwatch();
 
 		current = '';
 		recognition = session;
@@ -185,8 +232,21 @@ export function useBrowserDictation(target: DictationTarget) {
 			if (quality && 'quality' in session) session.quality = quality;
 		}
 
+		// only now does it hear: the button must not say so any earlier
+		session.onaudiostart = () => {
+			if (id !== run || recognition !== session || isDropped) return;
+
+			clearTimeout(watchTimer);
+
+			if (state === 'starting') state = 'listening';
+
+			meter?.watch(UNHEARD_VOICE_MS, () => revive('a voice, and no words'));
+		};
 		session.onresult = ({ results }) => {
-			if (id !== run) return;
+			if (id !== run || recognition !== session || isDropped) return;
+
+			hasResult = true;
+			revivals = 0;
 
 			const heardNow = followSpeech(current, speechText(results, lang));
 
@@ -200,27 +260,30 @@ export function useBrowserDictation(target: DictationTarget) {
 			if (error !== 'no-speech' && error !== 'aborted') failure = error;
 		};
 		session.onend = () => {
-			if (id !== run) return;
+			if (id !== run || recognition !== session) return;
 
+			if (isDropped) return next();
+
+			clearTimeout(watchTimer);
 			heard.push(current);
 			current = '';
 
 			const short = Date.now() - startedAt < SHORT_SESSION_MS ? shortSessions + 1 : 0;
+			const isOn = state === 'listening' || state === 'starting';
 
-			if (state === 'listening' && !failure && short < MAX_SHORT_SESSIONS) {
+			if (isOn && !failure && short < MAX_SHORT_SESSIONS) {
 				listen(Speech, id, online, short);
 
 				return;
 			}
 
-			if (state === 'listening') report(failure);
+			if (isOn) report(failure);
 
 			end();
 		};
 
 		try {
 			session.start();
-			state = 'listening';
 		} catch {
 			report(null);
 			end();
@@ -240,6 +303,9 @@ export function useBrowserDictation(target: DictationTarget) {
 	function end({ placeCaret = true } = {}) {
 		run++;
 		clearTimeout(finishTimer);
+		clearTimeout(watchTimer);
+		meter?.close();
+		meter = null;
 		recognition?.abort();
 		recognition = null;
 		state = 'idle';
@@ -252,9 +318,9 @@ export function useBrowserDictation(target: DictationTarget) {
 
 	/** Stops listening; the last words still come in. */
 	function stop() {
-		if (state === 'starting') end();
+		if (state === 'starting' && heard.length === 0) end();
 
-		if (state !== 'listening') return;
+		if (state !== 'listening' && state !== 'starting') return;
 
 		state = 'finishing';
 		finishTimer = setTimeout(end, FINISH_TIMEOUT_MS);

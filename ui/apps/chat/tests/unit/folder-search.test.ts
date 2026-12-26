@@ -70,6 +70,16 @@ describe('runFolderSearch', () => {
 		expect(res.entries.map((e) => e.path)).toEqual([`${home}/git/llama-ui`]);
 	});
 
+	it('offers a bare drive itself, above the folders it holds', async () => {
+		mockExecute.mockResolvedValue({ base: 'G:/', entries: [{ path: 'harnais', type: 'dir' }] });
+
+		for (const typed of ['G:', 'G:\\', 'G:/']) {
+			const res = await runFolderSearch(typed, 'C:/Users/al', signal());
+
+			expect(res.entries.map((e) => e.path)).toEqual(['G:/', 'G:/harnais']);
+		}
+	});
+
 	it('allows for a typo when nothing matches exactly', async () => {
 		const home = '/Users/typo';
 

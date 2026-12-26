@@ -50,6 +50,7 @@ class ToolsStore {
 	private _serverToolInfos = $state<ServerToolInfo[]>([]);
 	private _serverTools = $state<OpenAIToolDefinition[]>([]);
 	private _toolsEndpointUnreachable = $state(false);
+	private areServerToolsStale = false;
 	// server tools that resolve their paths against the working directory,
 	// as declared by the server in its `/tools` listing
 	private cwdAwareTools = $state(new SvelteSet<string>());
@@ -186,6 +187,7 @@ class ToolsStore {
 		try {
 			const toolInfos = await ToolsService.list();
 
+			this.areServerToolsStale = false;
 			this._serverToolInfos = toolInfos;
 			this._serverTools = toolInfos.map((info) => info.definition);
 			agentMode.serverHasTools = toolInfos.length > 0;
@@ -413,9 +415,18 @@ class ToolsStore {
 		return !this._disabledTools.has(key);
 	}
 
+	/** The server may have other tools by now: the next message asks it again. */
+	markServerToolsStale(): void {
+		this.areServerToolsStale = true;
+	}
+
 	/** The provider of a source, the one that lists and runs its tools */
 	providerFor(source: ToolSource): ToolProvider | undefined {
 		return this.providers.find((provider) => provider.source === source);
+	}
+
+	async refreshStaleServerTools(): Promise<void> {
+		if (this.areServerToolsStale) await this.fetchServerTools();
 	}
 
 	/**

@@ -910,6 +910,8 @@ class AgenticStore {
 			await toolsStore.fetchServerTools();
 		}
 
+		await toolsStore.refreshStaleServerTools();
+
 		if (!this.getConfig(settingsStore.config).enabled) return [];
 
 		const disabledTools = new Set(toolPolicy?.disabledTools ?? toolsStore.disabledTools);

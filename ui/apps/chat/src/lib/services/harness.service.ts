@@ -3,7 +3,9 @@
  * state, its programs, and a conversation's mission. No state; the page may well have no harness.
  */
 
-import { apiFetch } from '#lib/utils/api-fetch.ts';
+import { ApiError, apiFetch } from '#lib/utils/api-fetch.ts';
+import { getAuthHeaders } from '#lib/utils/api-headers.ts';
+import { serverUrl } from '#lib/utils/server-config.ts';
 
 export interface MachineCard {
 	charge: number | null;
@@ -90,5 +92,23 @@ export class HarnessService {
 			body: JSON.stringify(change),
 			method: 'POST'
 		});
+	}
+
+	/** A file the model sent in a conversation. */
+	static async sentFile(conversationId: string, id: string): Promise<Blob> {
+		const response = await fetch(
+			serverUrl(
+				`/harnais/envoi?conversation=${encodeURIComponent(conversationId)}&id=${encodeURIComponent(id)}`
+			),
+			{ headers: getAuthHeaders() }
+		);
+
+		if (!response.ok) {
+			const said = await response.json().catch(() => null);
+
+			throw new ApiError(said?.error?.message ?? response.statusText, response.status);
+		}
+
+		return response.blob();
 	}
 }

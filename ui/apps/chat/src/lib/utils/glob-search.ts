@@ -329,7 +329,9 @@ export async function runFolderSearch(
 
 	query = toScopeSeparators(query, scope);
 
-	if (splitPathQuery(query) || query.includes(PATH_SEPARATOR)) {
+	const pathQuery = splitPathQuery(query);
+
+	if (pathQuery || query.includes(PATH_SEPARATOR)) {
 		const res = await runGlobSearchWithChildren(
 			toHomeRelativeQuery(query, home),
 			scope,
@@ -338,6 +340,13 @@ export async function runFolderSearch(
 			signal,
 			{ type }
 		);
+
+		// a bare root (`G:`, `/`, `~`) can be chosen itself, above what it holds
+		if (pathQuery && !pathQuery.last && !res.error) {
+			const root = { name: pathQuery.parent, path: pathQuery.parent, type: 'dir' as const };
+
+			return { ...res, entries: [root, ...res.entries] };
+		}
 
 		if (res.error || res.entries.length > 0) return res;
 

@@ -236,6 +236,14 @@
 
 		try {
 			const handle = await window.showDirectoryPicker();
+
+			// the browser names a whole drive `\`, without saying which one
+			if (/^[\\/]?$/.test(handle.name)) {
+				searchError = 'The browser does not say which drive this is - type its letter, like G:';
+
+				return;
+			}
+
 			const path = await ToolsService.resolveDirectoryPath(handle.name, homeBase);
 
 			if (path) {
