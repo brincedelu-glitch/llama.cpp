@@ -1293,6 +1293,18 @@ private:
         }
 
 
+        // DFlash2 ranks the logits of the target's output layer: with its rows split between the devices none of them has a
+        // whole row, so every device gets the whole layer. Before the target is loaded, the draft comes after it.
+        if (has_draft && params_base.split_mode == LLAMA_SPLIT_MODE_TENSOR && getenv("LLAMA_TS_MIRROR_OUTPUT") == nullptr &&
+                common_speculative_gguf_has_selector(params_base.speculative.draft.mparams.path)) {
+            SRV_INF("%s", "DFlash2 draft: whole output layer on every device\n");
+#ifdef _WIN32
+            _putenv_s("LLAMA_TS_MIRROR_OUTPUT", "1");
+#else
+            setenv("LLAMA_TS_MIRROR_OUTPUT", "1", 1);
+#endif
+        }
+
         SRV_INF("loading model '%s'\n", params.model.get_name().c_str());
         SRV_TRC("local path '%s'\n", params.model.path.c_str());
 
