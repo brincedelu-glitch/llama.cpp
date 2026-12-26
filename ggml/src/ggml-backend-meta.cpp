@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -411,6 +412,19 @@ static ggml_backend_buffer_type_t ggml_backend_meta_device_get_host_buffer_type(
 struct ggml_backend_meta_simple_tensor_container {
     std::vector<ggml_context_ptr> ctxs;
     std::map<const ggml_tensor *, std::vector<ggml_tensor *>> simple_tensors;
+
+    // A cleared container keeps its memory: a graph that is computed again can still read its slices there, until the first new slice
+    // takes their place. The generation counts these moments, see ggml_backend_meta_graph_compute.
+    uint64_t generation = 0;
+    bool     is_cleared = false;
+
+    void clear() {
+        for (ggml_context_ptr & ctx : ctxs) {
+            ggml_reset(ctx.get());
+        }
+        simple_tensors.clear();
+        is_cleared = true;
+    }
 
     ggml_backend_meta_simple_tensor_container(const ggml_init_params & params, const int n_simple) {
         ctxs.reserve(n_simple);
@@ -1419,6 +1433,11 @@ static enum ggml_status ggml_backend_meta_buffer_init_tensor_impl(ggml_backend_m
 
     int split_dim = split_state.axis;
 
+    if (stc.is_cleared) {
+        stc.is_cleared = false;
+        stc.generation++;
+    }
+
     std::vector<ggml_tensor *> simple_tensors;
     simple_tensors.reserve(n_simple_bufs);
     for (size_t j = 0; j < n_simple_bufs; j++) {
@@ -2105,6 +2124,9 @@ struct ggml_backend_meta_context {
     size_t                      n_subgraphs   = 0;
     uint64_t                    uid           = 0;
 
+    // the containers with the slices of the current graph and their generation when it was built
+    std::vector<std::pair<const ggml_backend_meta_simple_tensor_container *, uint64_t>> graph_stcs;
+
     void *                               comm_ctx       = nullptr;
     ggml_backend_comm_allreduce_tensor_t comm_allreduce = nullptr;
 
@@ -2577,7 +2599,41 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
     ggml_backend_meta_context * backend_ctx = (ggml_backend_meta_context *) backend->context;
 
     // If the previous cgraph had a defined UID it can be used to skip rebuilding the subgraphs per simple backend.
-    const bool needs_rebuild = (cgraph->uid == 0) || (cgraph->uid != backend_ctx->uid);
+    bool needs_rebuild = (cgraph->uid == 0) || (cgraph->uid != backend_ctx->uid);
+
+    // Two contexts can use the same buffer: an MTP drafter reads the KV cache of its target, and both create views of it. When the other
+    // one was built again since, or when a state was saved, new slices may have been written over those of this graph.
+    if (!needs_rebuild) {
+        const bool is_stale = std::any_of(backend_ctx->graph_stcs.begin(), backend_ctx->graph_stcs.end(), [](const auto & it) {
+            return it.first->generation != it.second;
+        });
+        if (is_stale) {
+            // sources first; the nodes are in order, so this does not go deep
+            std::set<const ggml_tensor *> done;
+            const std::function<void(ggml_tensor *)> init_tensor = [&](ggml_tensor * tensor) {
+                if (tensor == nullptr || tensor->buffer == nullptr || !ggml_backend_buffer_is_meta(tensor->buffer) || !done.insert(tensor).second) {
+                    return;
+                }
+                const auto * buf_ctx = (const ggml_backend_meta_buffer_context *) tensor->buffer->context;
+                if (buf_ctx->stc_static.simple_tensors.find(tensor) != buf_ctx->stc_static.simple_tensors.end()) {
+                    return;
+                }
+                init_tensor(tensor->view_src);
+                for (ggml_tensor * src : tensor->src) {
+                    init_tensor(src);
+                }
+                ggml_backend_meta_buffer_init_tensor(tensor->buffer, tensor);
+            };
+            for (int i = 0; i < cgraph->n_leafs; i++) {
+                init_tensor(cgraph->leafs[i]);
+            }
+            for (int i = 0; i < cgraph->n_nodes; i++) {
+                init_tensor(cgraph->nodes[i]);
+            }
+            needs_rebuild = true;
+            GGML_LOG_DEBUG("%s: the slices of a reused graph were gone, they are created again\n", __func__);
+        }
+    }
 
     std::vector<ggml_backend_meta_simple_tensor_container *> stc_clear;
 
@@ -2605,8 +2661,11 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
                 used_buffers.emplace(cgraph->nodes[i]->buffer);
             }
         }
+        backend_ctx->graph_stcs.clear();
         for (ggml_backend_buffer_t buf : used_buffers) {
             ggml_backend_meta_buffer_context * buf_ctx = (ggml_backend_meta_buffer_context *) buf->context;
+            const ggml_backend_meta_simple_tensor_container & stc_graph = buf_ctx->stc_compute[buf_ctx->stc_compute_index];
+            backend_ctx->graph_stcs.emplace_back(&stc_graph, stc_graph.generation);
             buf_ctx->stc_compute_index_next = buf_ctx->stc_compute_index ^ 1;
             ggml_backend_meta_simple_tensor_container & stc = buf_ctx->stc_compute[buf_ctx->stc_compute_index_next];
             if (backend_ctx->lanes && backend_ctx->lanes->held != nullptr) {
@@ -2614,10 +2673,7 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
                 stc_clear.push_back(&stc);
                 continue;
             }
-            for (ggml_context_ptr & ctx : stc.ctxs) {
-                ggml_reset(ctx.get());
-            }
-            stc.simple_tensors.clear();
+            stc.clear();
         }
         size_t n_subgraphs  = 0;
         size_t max_tmp_size = 0;
@@ -3006,10 +3062,7 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
     }
 
     for (auto * stc : stc_clear) {
-        for (ggml_context_ptr & ctx : stc->ctxs) {
-            ggml_reset(ctx.get());
-        }
-        stc->simple_tensors.clear();
+        stc->clear();
     }
     return status;
 }
