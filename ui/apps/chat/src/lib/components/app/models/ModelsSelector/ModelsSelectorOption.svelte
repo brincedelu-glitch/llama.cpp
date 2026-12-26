@@ -39,6 +39,7 @@
 		modelLoadProgressText,
 		quantOf
 	} from '#lib/utils/index.ts';
+	import { loadChosenModel } from '#lib/utils/load-chosen-model.ts';
 
 	interface Props {
 		option: ModelOption;
@@ -147,7 +148,7 @@
 						: {
 								icon: MODEL_LOAD_ICONS.load,
 								label: 'Load',
-								onclick: () => void modelsStore.status.load(option.model)
+								onclick: () => void loadChosenModel(option)
 							}
 			);
 		}

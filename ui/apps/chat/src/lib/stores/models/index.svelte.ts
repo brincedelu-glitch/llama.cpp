@@ -519,7 +519,8 @@ class ModelsStore implements ModelPropsHost, ModelStatusHost {
 			return true;
 		}
 
-		if (this.selectedModelName === lastModel) return false;
+		// the user's pick stays: the history of a conversation never changes it
+		if (this.selectedModelName) return false;
 
 		const matchingModel = this.models.find((option) => option.model === lastModel);
 

@@ -3,6 +3,7 @@
 	import { ICON_CLASS_DEFAULT, MODEL_LOAD_ICONS } from '#lib/constants/index.ts';
 	import { modelsStore } from '#lib/stores/index.ts';
 	import type { ModelOption } from '#lib/types/models.js';
+	import { loadChosenModel } from '#lib/utils/load-chosen-model.ts';
 
 	interface Props {
 		class?: string;
@@ -98,7 +99,7 @@
 					class="size-icon-lg text-fg-danger hover:text-foreground"
 					icon={MODEL_LOAD_ICONS.retry}
 					iconSize="size-icon-md"
-					onclick={() => modelsStore.status.load(option.model)}
+					onclick={() => void loadChosenModel(option)}
 					stopPropagationOnClick
 					tooltip="Retry loading model"
 					tooltipAsTitle
@@ -118,7 +119,7 @@
 					class="size-icon-lg hover:text-foreground"
 					icon={MODEL_LOAD_ICONS.load}
 					iconSize="size-icon-md"
-					onclick={() => modelsStore.status.load(option.model)}
+					onclick={() => void loadChosenModel(option)}
 					stopPropagationOnClick
 					tooltip="Load model"
 					tooltipAsTitle

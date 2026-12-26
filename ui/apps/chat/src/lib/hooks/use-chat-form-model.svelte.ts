@@ -1,9 +1,8 @@
 /**
  * Model state for the chat form's action bar.
  *
- * Syncs the conversation's model into the global selection (a conversation
- * opened from history names the model that produced it), falls back to a
- * loading, then the first loaded, model on a router, and reactively tracks
+ * Keeps the user's pick on a router, falling back to a loading, then the first
+ * loaded, model while there is none, and reactively tracks
  * which modalities (vision / audio / video) the active model supports -
  * fetching model props from the server on demand if they are not cached yet.
  */
@@ -21,35 +20,37 @@ export function useChatFormModel() {
 
 	let lastSyncedConversationModel: string | null = null;
 
-	// the conversation's model wins while it names one: opening a history chat
-	// points the selection at the model that produced it
+	// On a router the pick in the form always wins: a conversation answered by another model
+	// changes nothing, as going back to that one would unload what the user has just loaded.
+	// Only with nothing picked, after a reload, is a model chosen: the one that is up, else the
+	// conversation's. This runs in every selector on the page, the replies' badges included.
 	$effect(() => {
-		if (conversationModel && conversationModel !== lastSyncedConversationModel) {
-			if (modelsStore.models.some((m) => m.model === conversationModel)) {
-				modelsStore.selectedModelName = conversationModel;
-				modelsStore.selectModelByName(conversationModel);
-			} else {
-				modelsStore.selectedModelName = null;
-				modelsStore.clearSelection();
-			}
+		if (!isRouter || modelsStore.selectedModelId || modelsStore.routerModels.length === 0) return;
 
-			lastSyncedConversationModel = conversationModel;
-		} else if (
-			isRouter &&
-			!modelsStore.selectedModelId &&
-			conversationsStore.activeMessages.length > 0 &&
-			!conversationModel
-		) {
-			lastSyncedConversationModel = null;
-			// a model that is loading wins over one that is already up; a model the
-			// selector doesn't list is never picked
-			const visible = modelsStore.getVisibleModels();
-			const first =
-				visible.find((m) => modelsStore.isModelLoading(m.model)) ??
-				visible.find((m) => modelsStore.loadedModelIds.includes(m.model));
+		if (conversationsStore.activeMessages.length === 0) return;
 
-			if (first) modelsStore.selectModelById(first.id);
+		// a model the selector doesn't list is never picked
+		const visible = modelsStore.getVisibleModels();
+		const pick =
+			visible.find((m) => modelsStore.isModelLoading(m.model)) ??
+			visible.find((m) => modelsStore.loadedModelIds.includes(m.model)) ??
+			modelsStore.models.find((m) => m.model === conversationModel);
+
+		if (pick) void modelsStore.selectModelById(pick.id);
+	});
+
+	$effect(() => {
+		if (isRouter || !conversationModel || conversationModel === lastSyncedConversationModel) return;
+
+		if (modelsStore.models.some((m) => m.model === conversationModel)) {
+			modelsStore.selectedModelName = conversationModel;
+			modelsStore.selectModelByName(conversationModel);
+		} else {
+			modelsStore.selectedModelName = null;
+			modelsStore.clearSelection();
 		}
+
+		lastSyncedConversationModel = conversationModel;
 	});
 
 	const activeModelId = $derived(modelsStore.activeModelId);

@@ -629,7 +629,9 @@ export class ChatMessageFlows {
 				parentMessage.id,
 				false
 			) as DatabaseMessage[];
-			const modelToUse = modelOverride || msg.model || undefined;
+			// the badge's model if one was picked there, else the one picked in the form
+			const modelToUse =
+				modelOverride || modelsStore.selectedModelName || msg.model || undefined;
 
 			await this.host.streamChatCompletion(
 				conversationPath,
