@@ -3,11 +3,13 @@
 #include "server-common.h"
 #include "server-task.h"
 
+#include <atomic>
 #include <filesystem>
 #include <list>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 // which prompt goes to which slot: slot prompt state, prompt cache and slot selection
@@ -111,6 +113,8 @@ struct server_prompt_cache_disk {
     // the files as of the last operation, another server can change them at any time
     const std::list<server_prompt_cache_disk_entry> & get_entries() const { return entries; }
 
+    ~server_prompt_cache_disk();
+
     size_t size() const;
 
     server_prompt_cache_disk_stats get_stats() const;
@@ -139,6 +143,10 @@ private:
     // reads the directory again, the lock must be held
     void refresh();
 
+    // reads the last used prompt once in the background, so that the system holds it in RAM for the first message
+    void warm_up();
+    void warm_up_stop();
+
     // the prompts are compared by their tokens in RAM, no file is read
     entry_list::iterator find(const server_tokens & tokens, size_t n_prefix_min, size_t n_tokens_max, float f_keep_min);
 
@@ -161,6 +169,9 @@ private:
     std::filesystem::file_time_type dir_mtime = std::filesystem::file_time_type::min();
 
     server_prompt_cache_disk_stats stats;
+
+    std::atomic<bool> warm_stop = false;
+    std::thread warm_thread;
 };
 
 // id of everything that makes a saved state unusable when it changes

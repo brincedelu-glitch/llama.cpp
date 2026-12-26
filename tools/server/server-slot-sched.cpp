@@ -183,9 +183,45 @@ server_prompt_cache_disk::server_prompt_cache_disk(const std::string & dir, cons
 
     SRV_INF("disk prompt cache '%s': %zu prompts, %zu other files, %.3f MiB (limit: %.3f MiB)\n",
             this->dir.string().c_str(), n_usable, entries.size() - n_usable, size() / (1024.0 * 1024.0), limit_size / (1024.0 * 1024.0));
+
+    warm_up();
+}
+
+server_prompt_cache_disk::~server_prompt_cache_disk() {
+    warm_up_stop();
+}
+
+void server_prompt_cache_disk::warm_up() {
+    const auto it = std::find_if(entries.rbegin(), entries.rend(), [](const auto & entry) {
+        return !entry.tokens.empty();
+    });
+    if (it == entries.rend()) {
+        return;
+    }
+
+    warm_thread = std::thread([this, path = dir / it->name]() {
+        const int64_t t_start = ggml_time_us();
+        std::ifstream in(path, std::ios::binary);
+        std::vector<char> buf(8 * 1024 * 1024);
+        size_t n_read = 0;
+        while (!warm_stop && in.read(buf.data(), buf.size()).gcount() > 0) {
+            n_read += in.gcount();
+        }
+        SRV_INF("last prompt read ahead: %.3f MiB in %.0f ms%s\n", n_read / (1024.0 * 1024.0), (ggml_time_us() - t_start) / 1e3, warm_stop ? ", stopped" : "");
+    });
+}
+
+// before the files are used: an open file cannot be removed on Windows, and two readers slow each other down
+void server_prompt_cache_disk::warm_up_stop() {
+    if (warm_thread.joinable()) {
+        warm_stop = true;
+        warm_thread.join();
+    }
 }
 
 void server_prompt_cache_disk::refresh() {
+    warm_up_stop();
+
     entry_list known = std::move(entries);
     entries.clear();
 

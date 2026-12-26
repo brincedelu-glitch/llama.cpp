@@ -4551,7 +4551,12 @@ private:
                             const auto pos = slot.prompt.n_tokens();
                             const auto & checkpoints = slot.prompt.checkpoints;
 
-                            if (pos == last_user_pos || checkpoints.empty() || pos > checkpoints.back()->n_tokens + params_base.checkpoint_min_step) {
+                            // the state is already there when a turn starts again from it
+                            const bool is_saved = std::any_of(checkpoints.begin(), checkpoints.end(), [&](const auto & ckpt) {
+                                return ckpt->n_tokens == pos;
+                            });
+
+                            if ((pos == last_user_pos && !is_saved) || checkpoints.empty() || pos > checkpoints.back()->n_tokens + params_base.checkpoint_min_step) {
                                 break;
                             }
                         }
@@ -4631,6 +4636,12 @@ private:
                             slot.prompt.checkpoints.empty() ||
                             is_last_user_message || near_prompt_end ||
                             n_tokens_start > slot.prompt.checkpoints.back()->n_tokens + params_base.checkpoint_min_step);
+
+                    // a turn starts from a restored checkpoint, or one token before it: the same state again is worth nothing,
+                    // and it is hundreds of MiB to read back from the devices
+                    do_checkpoint = do_checkpoint && std::none_of(slot.prompt.checkpoints.begin(), slot.prompt.checkpoints.end(), [&](const auto & ckpt) {
+                        return ckpt->n_tokens == n_tokens_start || ckpt->n_tokens == n_tokens_start + 1;
+                    });
                     SLT_DBG(slot, "main/do_checkpoint = %s, pos_min = %d, pos_max = %d\n", do_checkpoint ? "yes" : "no", pos_min, pos_max);
 
                     // note: we create the checkpoint before calling llama_decode(), so the current batch is not
@@ -5418,6 +5429,8 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
         // process prompt
         std::vector<server_tokens> inputs;
 
+        const int64_t t_start = ggml_time_us();
+
         if (chat_session.has_template()) {
             // OAI compatible chat path, the session holds the rendered prompt split into template and user input parts
             inputs.push_back(tokenize_chat_prompt(ctx_server.vocab, ctx_server.mctx, chat_session, files, params.chat_input_special, ctx_server.init_opt));
@@ -5427,6 +5440,10 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
         } else {
             // Everything else, including multimodal completions.
             inputs = tokenize_input_prompts(ctx_server.vocab, ctx_server.mctx, prompt, true, true, ctx_server.init_opt);
+        }
+
+        if (!files.empty()) {
+            SRV_TRC("prepare: %zu media files and the text took %.0f ms\n", files.size(), (ggml_time_us() - t_start) / 1e3);
         }
 
         // tasks.reserve(inputs.size()); // TODO: this is inaccurate due to child tasks
@@ -6102,7 +6119,9 @@ void server_routes::init_routes() {
     this->post_chat_completions = [this](const server_http_req & req) {
         auto res = create_response();
         std::vector<raw_buffer> files;
+        const int64_t t_start = ggml_time_us();
         json body = json::parse(req.body);
+        const int64_t t_json = ggml_time_us();
         common_chat_session session;
         json body_parsed = oaicompat_chat_params_parse(
             ctx_server.vocab,
@@ -6110,6 +6129,8 @@ void server_routes::init_routes() {
             meta->chat_params,
             files,
             session);
+        SRV_TRC("prepare: request of %.2f MiB, json %.0f ms, chat template %.0f ms\n",
+                req.body.size() / 1024.0 / 1024.0, (t_json - t_start) / 1e3, (ggml_time_us() - t_json) / 1e3);
         return handle_completions_impl(
             req,
             SERVER_TASK_TYPE_COMPLETION,

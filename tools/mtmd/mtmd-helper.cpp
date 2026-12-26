@@ -526,6 +526,10 @@ static mtmd_helper_bitmap_wrapper mtmd_helper_bitmap_init_impl(const mtmd_contex
     if (!placeholder) {
         // use sha256 to prevent cache poisoning
         id = hash_sha256_hex(buf, len);
+
+        if (auto * ready = mtmd_bitmap_init_ready(ctx, id.c_str())) {
+            return {ready, nullptr};
+        }
     }
 
     if (audio_helpers::is_audio_file((const char *)buf, len)) {

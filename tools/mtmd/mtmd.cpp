@@ -28,8 +28,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <climits>
+#include <list>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <type_traits>
 #include <vector>
 
@@ -195,6 +198,59 @@ void mtmd_image_f32_batch::deserialize(mtmd_serialization & ser) {
 //
 // for audio bitmap: nx = sample count, ny = 1, layout is F32 F32 F32 ...
 // length of data must be nx * sizeof(float) bytes
+// the still images already preprocessed, by id, the last used first
+struct mtmd_ready_images {
+    static constexpr size_t MAX_BYTES = 512u * 1024 * 1024;
+
+    struct entry {
+        std::string id;
+        uint32_t nx;
+        uint32_t ny;
+        size_t n_bytes;
+        std::shared_ptr<const mtmd_image_preproc_out> out;
+    };
+
+    std::optional<entry> find(const std::string & id) {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (auto it = entries.begin(); it != entries.end(); ++it) {
+            if (it->id == id) {
+                entries.splice(entries.begin(), entries, it);
+                return *it;
+            }
+        }
+        return std::nullopt;
+    }
+
+    void add(const std::string & id, uint32_t nx, uint32_t ny, const mtmd_image_preproc_out & out) {
+        size_t n_bytes = out.overview.n_elements() * sizeof(float);
+        for (const auto & e : out.entries) {
+            n_bytes += e.n_elements() * sizeof(float);
+        }
+        if (n_bytes > MAX_BYTES) {
+            return;
+        }
+        auto copy = std::make_shared<const mtmd_image_preproc_out>(out);
+
+        std::lock_guard<std::mutex> lock(mutex);
+        for (const auto & e : entries) {
+            if (e.id == id) {
+                return; // two requests at once
+            }
+        }
+        entries.push_front({id, nx, ny, n_bytes, std::move(copy)});
+        total += n_bytes;
+        while (total > MAX_BYTES) {
+            total -= entries.back().n_bytes;
+            entries.pop_back();
+        }
+    }
+
+  private:
+    std::list<entry> entries;
+    std::mutex mutex;
+    size_t total = 0;
+};
+
 struct mtmd_bitmap {
     uint32_t nx = 0;
     uint32_t ny = 0;
@@ -205,6 +261,7 @@ struct mtmd_bitmap {
     bool mergeable = false; // [QWEN_VIDEO] set only on frames of the same video
     bool is_video  = false; // see mtmd_bitmap_set_is_video()
     std::string transcript; // see mtmd_bitmap_set_transcript()
+    std::shared_ptr<const mtmd_image_preproc_out> ready; // see mtmd_bitmap_init_ready(), the bitmap holds no pixels then
 
     // lazy-loaded bitmap
     mtmd_bitmap_lazy_callback lazy_callback = nullptr;
@@ -823,6 +880,8 @@ struct mtmd_context {
 
     // held by every public function that runs a graph, the internals never lock
     std::mutex compute_mutex;
+
+    mutable mtmd_ready_images ready_images;
 
     std::unique_ptr<mtmd_subcontext> ctx_v; // vision
     std::unique_ptr<mtmd_subcontext> ctx_a; // audio
@@ -2044,17 +2103,27 @@ struct mtmd_tokenizer {
                     return 2;
                 }
 
-                // convert mtmd_bitmap to mtmd_image_u8
-                mtmd_image_u8 img_u8;
-                img_u8.set_size(
-                    {(int)bmp->nx, (int)bmp->ny},
-                    bmp->is_placeholder());
-                img_u8.cpy_buf(bmp->get_ro_buf());
+                mtmd_image_preproc_out tmp_preproc_out;
+                if (bmp->ready) {
+                    tmp_preproc_out = *bmp->ready;
+                } else {
+                    // convert mtmd_bitmap to mtmd_image_u8
+                    mtmd_image_u8 img_u8;
+                    img_u8.set_size(
+                        {(int)bmp->nx, (int)bmp->ny},
+                        bmp->is_placeholder());
+                    img_u8.cpy_buf(bmp->get_ro_buf());
 
-                // preprocess image
-                mtmd_image_preproc_out tmp_preproc_out = bmp->is_video_frame()
-                    ? ctx->image_preproc->preprocess_video_frame(img_u8)
-                    : ctx->image_preproc->preprocess(img_u8);
+                    // preprocess image
+                    tmp_preproc_out = bmp->is_video_frame()
+                        ? ctx->image_preproc->preprocess_video_frame(img_u8)
+                        : ctx->image_preproc->preprocess(img_u8);
+
+                    // the id of a video frame is not the hash of its pixels
+                    if (!bmp->id.empty() && !bmp->is_placeholder() && !bmp->is_video && !bmp->mergeable) {
+                        ctx->ready_images.add(bmp->id, bmp->nx, bmp->ny, tmp_preproc_out);
+                    }
+                }
 
                 // move entries and grid dimensions to the "global" preproc_out
                 for (auto & entry : tmp_preproc_out.entries) {
@@ -5053,6 +5122,20 @@ mtmd_bitmap * mtmd_bitmap_init(uint32_t nx,
                                uint32_t ny,
                                const unsigned char * data) {
     mtmd_bitmap * bitmap = new mtmd_bitmap(data, nx, ny);
+    return bitmap;
+}
+
+mtmd_bitmap * mtmd_bitmap_init_ready(const mtmd_context * ctx, const char * id) {
+    if (!ctx || !id || !*id) {
+        return nullptr;
+    }
+    auto found = ctx->ready_images.find(id);
+    if (!found) {
+        return nullptr;
+    }
+    auto * bitmap = new mtmd_bitmap(nullptr, found->nx, found->ny);
+    bitmap->id    = id;
+    bitmap->ready = std::move(found->out);
     return bitmap;
 }
 

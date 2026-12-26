@@ -14,6 +14,7 @@
 #include <cpp-httplib/httplib.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
@@ -370,56 +371,32 @@ static const std::string base64_chars =
              "abcdefghijklmnopqrstuvwxyz"
              "0123456789+/";
 
-static inline bool is_base64(uint8_t c) {
-    return (isalnum(c) || (c == '+') || (c == '/'));
-}
-
 static inline raw_buffer base64_decode(const std::string & encoded_string) {
-    int i = 0;
-    int j = 0;
-    int in_ = 0;
-
-    int in_len = encoded_string.size();
-
-    uint8_t char_array_4[4];
-    uint8_t char_array_3[3];
+    // a chat sends its images again with every message: read by a table, not by a search per character
+    static const auto values = []() {
+        std::array<int8_t, 256> res;
+        res.fill(-1); // '=' and everything else end the data
+        for (size_t i = 0; i < base64_chars.size(); i++) {
+            res[(uint8_t) base64_chars[i]] = (int8_t) i;
+        }
+        return res;
+    }();
 
     raw_buffer ret;
+    ret.reserve(encoded_string.size() / 4 * 3 + 3);
 
-    while (in_len-- && (encoded_string[in_] != '=') && is_base64(encoded_string[in_])) {
-        char_array_4[i++] = encoded_string[in_]; in_++;
-        if (i == 4) {
-            for (i = 0; i < 4; i++) {
-                char_array_4[i] = base64_chars.find(char_array_4[i]);
-            }
-
-            char_array_3[0] = ((char_array_4[0]      ) << 2) + ((char_array_4[1] & 0x30) >> 4);
-            char_array_3[1] = ((char_array_4[1] & 0xf) << 4) + ((char_array_4[2] & 0x3c) >> 2);
-            char_array_3[2] = ((char_array_4[2] & 0x3) << 6) +   char_array_4[3];
-
-            for (i = 0; (i < 3); i++) {
-                ret.push_back(char_array_3[i]);
-            }
-
-            i = 0;
+    uint32_t bits   = 0;
+    int      n_bits = 0;
+    for (const char c : encoded_string) {
+        const int8_t value = values[(uint8_t) c];
+        if (value < 0) {
+            break;
         }
-    }
-
-    if (i) {
-        for (j = i; j < 4; j++) {
-            char_array_4[j] = 0;
-        }
-
-        for (j = 0; j < 4; j++) {
-            char_array_4[j] = base64_chars.find(char_array_4[j]);
-        }
-
-        char_array_3[0] = ((char_array_4[0]      ) << 2) + ((char_array_4[1] & 0x30) >> 4);
-        char_array_3[1] = ((char_array_4[1] & 0xf) << 4) + ((char_array_4[2] & 0x3c) >> 2);
-        char_array_3[2] = ((char_array_4[2] & 0x3) << 6) +   char_array_4[3];
-
-        for (j = 0; j < i - 1; j++) {
-            ret.push_back(char_array_3[j]);
+        bits    = (bits << 6) | (uint32_t) value;
+        n_bits += 6;
+        if (n_bits >= 8) {
+            n_bits -= 8;
+            ret.push_back((uint8_t) (bits >> n_bits));
         }
     }
 
