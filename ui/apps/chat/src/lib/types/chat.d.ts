@@ -311,11 +311,12 @@ export interface ChatMessageActions {
 		newContent: string,
 		newExtras?: DatabaseMessageExtra[]
 	) => void;
+	/** Resolves to false when the edit could not be written. */
 	editWithReplacement: (
 		message: DatabaseMessage,
-		newContent: string,
+		edit: { content: string; reasoningContent?: string },
 		shouldBranch: boolean
-	) => void;
+	) => Promise<boolean>;
 	editUserMessagePreserveResponses: (
 		message: DatabaseMessage,
 		newContent: string,

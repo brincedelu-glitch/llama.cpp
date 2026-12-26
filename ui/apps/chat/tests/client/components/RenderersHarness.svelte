@@ -21,7 +21,7 @@
 		delete: () => {},
 		editUserMessagePreserveResponses: () => {},
 		editWithBranching: () => {},
-		editWithReplacement: () => {},
+		editWithReplacement: async () => true,
 		forkConversation: () => {},
 		navigateToSibling: () => {},
 		regenerateCompaction: () => {},

@@ -11,6 +11,7 @@
 		formatMessageForClipboard,
 		hasAgenticContent
 	} from '#lib/utils/index.ts';
+	import type { ReplyParts } from '#lib/utils/reply-edit.ts';
 
 	interface Props {
 		messages?: DatabaseMessage[];
@@ -66,14 +67,16 @@
 
 		editWithReplacement: async (
 			message: DatabaseMessage,
-			newContent: string,
+			edit: ReplyParts,
 			shouldBranch: boolean
 		) => {
-			await chatStore.editAssistantMessage(message.id, newContent, shouldBranch);
+			const isSaved = await chatStore.editAssistantMessage(message.id, edit, shouldBranch);
 
 			// only a branch changes sibling info; an in-place edit already
 			// landed in activeMessages
 			if (shouldBranch) refreshAllMessages();
+
+			return isSaved;
 		},
 
 		forkConversation: async (

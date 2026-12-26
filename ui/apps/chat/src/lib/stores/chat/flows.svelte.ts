@@ -304,48 +304,68 @@ export class ChatMessageFlows {
 		}
 	}
 
+	/** False when the edit could not be written: the caller keeps the text. */
 	async editAssistantMessage(
 		messageId: string,
-		newContent: string,
+		edit: { content: string; reasoningContent?: string },
 		shouldBranch: boolean
-	): Promise<void> {
+	): Promise<boolean> {
 		const activeConv = conversationsStore.activeConversation;
 
-		if (!activeConv || this.host.isChatLoadingInternal(activeConv.id)) return;
-
-		const result = this.getMessageByIdWithRole(messageId, MessageRole.ASSISTANT);
-
-		if (!result) return;
-
-		const { index: idx, message: msg } = result;
+		if (!activeConv) return false;
 
 		try {
+			// the reply being written is cut short, as for an edited question; an earlier one is
+			// edited while it goes on
+			const isLast = conversationsStore.activeMessages.at(-1)?.id === messageId;
+
+			if ((shouldBranch || isLast) && this.host.isChatLoadingInternal(activeConv.id))
+				await this.host.stopGeneration();
+
+			// from the database: the page may have read the conversation again since the edit began
+			const allMessages = await conversationsStore.getConversationMessages(activeConv.id);
+			const msg = findMessageById(allMessages, messageId);
+
+			if (!msg || msg.role !== MessageRole.ASSISTANT) return false;
+
+			const updates = {
+				content: edit.content,
+				reasoningContent: edit.reasoningContent || undefined
+			};
+
 			if (shouldBranch) {
 				const newMessage = await DatabaseService.createMessageBranch(
 					{
+						...updates,
 						children: [],
-						content: newContent,
 						convId: msg.convId,
 						model: msg.model,
 						role: msg.role,
 						timestamp: Date.now(),
-						toolCalls: msg.toolCalls || '',
+						// calls without their results would leave the turn hanging
+						toolCalls: '',
 						type: msg.type
 					},
 					msg.parent!
 				);
 
 				await conversationsStore.updateCurrentNode(newMessage.id);
+				await conversationsStore.refreshActiveMessages();
 			} else {
-				await DatabaseService.updateMessage(msg.id, { content: newContent });
-				conversationsStore.updateMessageAtIndex(idx, { content: newContent });
+				await DatabaseService.updateMessage(msg.id, updates);
+				conversationsStore.updateMessageAtIndex(
+					conversationsStore.findMessageIndex(msg.id),
+					updates
+				);
 			}
 
 			conversationsStore.updateConversationTimestamp();
 
-			await conversationsStore.refreshActiveMessages();
+			return true;
 		} catch (error) {
 			console.error('Failed to edit assistant message:', error);
+
+			return false;
 		}
 	}
 

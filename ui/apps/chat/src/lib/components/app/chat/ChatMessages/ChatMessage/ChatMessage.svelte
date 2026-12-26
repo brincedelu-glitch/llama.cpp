@@ -9,7 +9,6 @@
 	import {
 		AGENTIC_TEXT_COPY_SEPARATOR,
 		HUGGING_FACE_ENABLED,
-		REASONING_TAGS,
 		ROUTES,
 		SYSTEM_MESSAGE_PLACEHOLDER
 	} from '#lib/constants/index.ts';
@@ -22,7 +21,9 @@
 	import { parseFilesToMessageExtras } from '#lib/utils/browser-only.ts';
 	import { deriveAgenticSections } from '#lib/utils/index.ts';
 	import { goto } from '#lib/utils/navigation.ts';
+	import { readEditedReply, writeEditedReply } from '#lib/utils/reply-edit.ts';
 	import { resolve } from '$app/paths';
+	import { toast } from 'svelte-sonner';
 
 	interface Props {
 		class?: string;
@@ -47,66 +48,23 @@
 	}: Props = $props();
 
 	let deletionInfo = $state<ChatMessageDeletionInfo | null>(null);
-	// The system message placeholder must never surface as editable content; keeping
-	// it in the derived (not just in handleEdit) guards against prop invalidation
-	// reverting the override while editing
-	let editedContent = $derived(
-		message.role === MessageRole.SYSTEM && message.content === SYSTEM_MESSAGE_PLACEHOLDER
-			? ''
-			: message.content
-	);
+	// set when an edit starts, and the user's from then on: the message can be read again while it
+	// is edited, after a reply on another device for one, and must not take the text back
+	let editedContent = $state('');
 
 	// Synthetic cwd-change messages render with the folder-row UI instead
 	// of a user bubble. The persisted flag is the single source of truth.
 	let isSynthetic = $derived(Boolean(message.isSynthetic));
 	let isCompaction = $derived(message.type === MessageType.COMPACTION);
 
-	let rawEditContent = $derived.by(() => {
-		if (message.role !== MessageRole.ASSISTANT) return undefined;
-
-		const sections = deriveAgenticSections(message, toolMessages, [], false);
-		const parts: string[] = [];
-
-		for (const section of sections) {
-			switch (section.type) {
-				case AgenticSectionType.REASONING:
-				case AgenticSectionType.REASONING_PENDING:
-					parts.push(`${REASONING_TAGS.START}\n${section.content}\n${REASONING_TAGS.END}`);
-
-					break;
-
-				case AgenticSectionType.TEXT:
-					parts.push(section.content);
-
-					break;
-
-				case AgenticSectionType.TOOL_CALL:
-				case AgenticSectionType.TOOL_CALL_PENDING:
-				case AgenticSectionType.TOOL_CALL_STREAMING: {
-					const callObj: Record<string, unknown> = { name: section.toolName };
-
-					if (section.toolArgs) {
-						try {
-							callObj.arguments = JSON.parse(section.toolArgs);
-						} catch {
-							callObj.arguments = section.toolArgs;
-						}
-					}
-
-					parts.push(JSON.stringify(callObj, null, 2));
-
-					if (section.toolResult) {
-						parts.push(`[Tool Result]\n${section.toolResult}`);
-					}
-
-					break;
-				}
-			}
-		}
-
-		return parts.join('\n\n\n');
-	});
-	let editedExtras = $derived<DatabaseMessageExtra[]>(message.extra ? [...message.extra] : []);
+	// a turn that called tools shows as one reply, and what is edited is its answer: its last part
+	let editedReply = $derived(
+		toolMessages.findLast((m) => m.role === MessageRole.ASSISTANT) ?? message
+	);
+	let rawEditContent = $derived(
+		message.role === MessageRole.ASSISTANT ? writeEditedReply(editedReply) : undefined
+	);
+	let editedExtras = $state<DatabaseMessageExtra[]>([]);
 	let editedUploadedFiles = $state<ChatUploadedFile[]>([]);
 	let isEditing = $state(false);
 	let showDeleteDialog = $state(false);
@@ -234,7 +192,7 @@
 
 		editedContent =
 			message.role === MessageRole.ASSISTANT
-				? rawEditContent || message.content || ''
+				? (rawEditContent ?? message.content)
 				: message.content;
 		editedExtras = message.extra ? [...message.extra] : [];
 		editedUploadedFiles = [];
@@ -288,7 +246,7 @@
 		if (message.role === MessageRole.SYSTEM && message.content === SYSTEM_MESSAGE_PLACEHOLDER) {
 			editedContent = '';
 		} else if (message.role === MessageRole.ASSISTANT) {
-			editedContent = rawEditContent || message.content || '';
+			editedContent = (rawEditContent ?? message.content);
 		} else {
 			editedContent = message.content;
 		}
@@ -394,7 +352,18 @@
 		} else {
 			// For assistant messages, preserve exact content including trailing whitespace
 			// This is important for the Continue feature to work properly
-			chatActions.editWithReplacement(message, editedContent, shouldBranchAfterEdit);
+			const isSaved = await chatActions.editWithReplacement(
+				editedReply,
+				readEditedReply(editedContent),
+				shouldBranchAfterEdit
+			);
+
+			// the form stays open, with the text
+			if (!isSaved) {
+				toast.error("La modification n'a pas pu être enregistrée. Ton texte est toujours là.");
+
+				return;
+			}
 		}
 
 		isEditing = false;

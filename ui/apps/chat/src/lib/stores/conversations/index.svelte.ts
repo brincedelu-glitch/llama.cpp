@@ -42,14 +42,14 @@ class ConversationsStore implements ConversationsPreferencesHost {
 	/** List of all conversations */
 	conversations = $state<DatabaseConversation[]>([]);
 
-	/** Goes up when another device changed the conversation on screen: its branches are read again. */
-	syncedChanges = $state(0);
-
 	/** Whether the store has been initialized */
 	isInitialized = $state(false);
 
 	/** Told of every piece of a message shown as it is written. */
 	onLiveUpdate: ((messageId: string) => void) | null = null;
+
+	/** Goes up when another device changed the conversation on screen: its branches are read again. */
+	syncedChanges = $state(0);
 
 	/** Per-chat options (MCP overrides, reasoning effort, cwd), composed here. */
 	private _preferences = new ConversationPreferences(this);
@@ -87,6 +87,10 @@ class ConversationsStore implements ConversationsPreferencesHost {
 	 */
 	addMessageToActive(message: DatabaseMessage): void {
 		this.activeMessages.push(message);
+
+		// the database moved the end of the conversation here as it wrote the message. Left behind,
+		// a reply that is stopped or cut would drop off the screen the next time the path is read
+		if (this.activeConversation?.id === message.convId) this.activeConversation.currNode = message.id;
 	}
 
 	/**
@@ -786,13 +790,6 @@ class ConversationsStore implements ConversationsPreferencesHost {
 	}
 
 	/**
-	 * Removes messages from active messages starting at an index
-	 */
-	sliceActiveMessages(startIndex: number): void {
-		this.activeMessages = this.activeMessages.slice(0, startIndex);
-	}
-
-	/**
 	 * Shows what another device wrote in the database.
 	 *
 	 * @param rows - What changed: the list, the deleted chats, the messages, and the chats with
@@ -852,6 +849,13 @@ class ConversationsStore implements ConversationsPreferencesHost {
 			this.activeMessages.splice(kept, this.activeMessages.length - kept, ...path.slice(kept));
 
 		this.syncedChanges++;
+	}
+
+	/**
+	 * Removes messages from active messages starting at an index
+	 */
+	sliceActiveMessages(startIndex: number): void {
+		this.activeMessages = this.activeMessages.slice(0, startIndex);
 	}
 
 	/**

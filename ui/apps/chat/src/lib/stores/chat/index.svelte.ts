@@ -32,12 +32,12 @@ import { DatabaseService } from '#lib/services/database.service.ts';
 // direct imports between stores, not via the barrel, to avoid circular deps
 import { agentMode } from '#lib/stores/agent-mode.svelte.ts';
 import { agenticStore } from '#lib/stores/agentic/index.svelte.ts';
+import { atelierStore } from '#lib/stores/atelier.svelte.ts';
 import { chatActivityStore } from '#lib/stores/chat/activity.svelte.ts';
 import { draftMessagesStore } from '#lib/stores/chat/drafts.svelte.ts';
 import { type ChatFlowsHost, ChatMessageFlows } from '#lib/stores/chat/flows.svelte.ts';
 import { chatProcessingStore } from '#lib/stores/chat/processing.svelte.ts';
 import { type ChatStreamHost, ChatStreamManager } from '#lib/stores/chat/streams.svelte.ts';
-import { atelierStore } from '#lib/stores/atelier.svelte.ts';
 import { conversationsStore } from '#lib/stores/conversations/index.svelte.ts';
 import { serverStore } from '#lib/stores/llama-server.svelte.ts';
 import { modelsStore } from '#lib/stores/models/index.svelte.ts';
@@ -87,9 +87,6 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 		string,
 		{ response: string; messageId: string; model?: string | null }
 	>();
-	errorDialogState = $state<ErrorDialogState | null>(null);
-	// true while any conversation has a local pipe, not only the active one
-	isAnyLoading = $derived(this.activity.hasLocal);
 	/** What another device runs, when the conversations are shared: see conversationSyncStore. */
 	elsewhere: {
 		/** Brings what the other devices wrote */
@@ -100,6 +97,9 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 		settled: () => Promise<void>;
 		stop: (convId: string) => Promise<boolean>;
 	} | null = null;
+	errorDialogState = $state<ErrorDialogState | null>(null);
+	// true while any conversation has a local pipe, not only the active one
+	isAnyLoading = $derived(this.activity.hasLocal);
 	// true while the active conversation has a pipe, here (send, attach or resume-wait) or on
 	// another device
 	isLoading = $derived.by(() => {
@@ -200,7 +200,6 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			parent === '-1'
 				? contextMarkAfter(conversationsStore.activeMessages, modelsStore.activeContextSize)
 				: undefined;
-
 		const message = await DatabaseService.createMessageBranch(
 			{
 				children: [],
@@ -289,7 +288,9 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			}
 
 			conversationsStore.activeMessages.unshift(systemMessage);
+
 			if (openEditor) this.pendingEditMessageId = systemMessage.id;
+
 			conversationsStore.updateConversationTimestamp();
 		} catch (error) {
 			console.error('Failed to add system prompt:', error);
@@ -427,10 +428,10 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 	async editAssistantMessage(
 		messageId: string,
-		newContent: string,
+		edit: { content: string; reasoningContent?: string },
 		shouldBranch: boolean
-	): Promise<void> {
-		return this.flows.editAssistantMessage(messageId, newContent, shouldBranch);
+	): Promise<boolean> {
+		return this.flows.editAssistantMessage(messageId, edit, shouldBranch);
 	}
 
 	async editMessageWithBranching(
@@ -645,6 +646,26 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 	}
 
 	/**
+	 * Queues a message for the run under way, after the one that waits already: only one does, and
+	 * it was sent too.
+	 */
+	queueForRun(convId: string, content: string, extras: DatabaseMessageExtra[] = []): void {
+		const isAgentic = agenticStore.isRunning(convId);
+		const waiting = isAgentic
+			? agenticStore.getPendingSteeringMessageContent(convId)
+			: this.getPendingMessageContent(convId);
+		const waitingExtras = isAgentic
+			? agenticStore.getPendingSteeringMessageExtras(convId)
+			: this.getPendingMessageExtras(convId);
+		const text = [waiting ?? '', content].filter((part) => part.trim()).join('\n\n');
+		const allExtras = [...(waitingExtras ?? []), ...extras];
+		const files = allExtras.length > 0 ? allExtras : undefined;
+
+		if (isAgentic) agenticStore.injectSteeringMessage(convId, text, files);
+		else this.injectPendingMessage(convId, text, files);
+	}
+
+	/**
 	 * Record a working-directory change into chat history as a synthetic
 	 * user message, so the model sees it on its next turn (the client
 	 * sends the cwd itself via the x-tool-cwd header on tool calls).
@@ -831,7 +852,6 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 		if (index !== -1) conversationsStore.updateMessageAtIndex(index, { content });
 	}
-
 	async sendMessage(content: string, extras?: DatabaseMessageExtra[]): Promise<void> {
 		if (!content.trim() && (!extras || extras.length === 0)) return;
 
@@ -876,6 +896,7 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 		const allExtras = pendingExtras.length > 0 ? [...(extras || []), ...pendingExtras] : extras;
 
 		let isNewConversation = false;
+
 		// a character's conversation is there before its first message
 		const isUnnamed =
 			!activeConv ||
@@ -986,51 +1007,6 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 				type: dialogType
 			});
 		}
-	}
-	/**
-	 * Queues a message for the run under way, after the one that waits already: only one does, and
-	 * it was sent too.
-	 */
-	queueForRun(convId: string, content: string, extras: DatabaseMessageExtra[] = []): void {
-		const isAgentic = agenticStore.isRunning(convId);
-		const waiting = isAgentic
-			? agenticStore.getPendingSteeringMessageContent(convId)
-			: this.getPendingMessageContent(convId);
-		const waitingExtras = isAgentic
-			? agenticStore.getPendingSteeringMessageExtras(convId)
-			: this.getPendingMessageExtras(convId);
-		const text = [waiting ?? '', content].filter((part) => part.trim()).join('\n\n');
-		const allExtras = [...(waitingExtras ?? []), ...extras];
-		const files = allExtras.length > 0 ? allExtras : undefined;
-
-		if (isAgentic) agenticStore.injectSteeringMessage(convId, text, files);
-		else this.injectPendingMessage(convId, text, files);
-	}
-
-	/** The conversation goes on on another device: the message goes there, like one queued here. */
-	private async sendElsewhere(
-		convId: string,
-		content: string,
-		extras?: DatabaseMessageExtra[]
-	): Promise<void> {
-		const isTextOnly = !extras || extras.length === 0;
-
-		if (isTextOnly && (await this.elsewhere?.send(convId, content))) {
-			toast.success('Message transmis', {
-				description: 'Il sera lu dès que la réponse en cours le permet.',
-				duration: 2500
-			});
-
-			return;
-		}
-
-		// back in the box: nothing written is lost
-		draftMessagesStore.returnQueuedMessage(convId, content, extras ?? [], true);
-		toast.info('Une réponse est en cours sur un autre appareil', {
-			description: isTextOnly
-				? 'Ton message est resté dans la zone de texte.'
-				: 'Les pièces jointes devront attendre qu’elle soit finie.'
-		});
 	}
 
 	setChatLoading(convId: string, loading: boolean): void {
@@ -1965,6 +1941,32 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			lastMessage.toolCalls = '';
 			console.error('Failed to save partial response:', error);
 		}
+	}
+
+	/** The conversation goes on on another device: the message goes there, like one queued here. */
+	private async sendElsewhere(
+		convId: string,
+		content: string,
+		extras?: DatabaseMessageExtra[]
+	): Promise<void> {
+		const isTextOnly = !extras || extras.length === 0;
+
+		if (isTextOnly && (await this.elsewhere?.send(convId, content))) {
+			toast.success('Message transmis', {
+				description: 'Il sera lu dès que la réponse en cours le permet.',
+				duration: 2500
+			});
+
+			return;
+		}
+
+		// back in the box: nothing written is lost
+		draftMessagesStore.returnQueuedMessage(convId, content, extras ?? [], true);
+		toast.info('Une réponse est en cours sur un autre appareil', {
+			description: isTextOnly
+				? 'Ton message est resté dans la zone de texte.'
+				: 'Les pièces jointes devront attendre qu’elle soit finie.'
+		});
 	}
 
 	/**
