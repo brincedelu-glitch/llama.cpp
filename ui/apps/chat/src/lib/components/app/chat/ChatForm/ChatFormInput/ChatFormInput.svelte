@@ -18,6 +18,8 @@
 		disabled?: boolean;
 		/** Fill the expanded chat form: the editor takes all its height and scrolls inside. */
 		expanded?: boolean;
+		/** The user places the caret or selects, with the mouse or the keyboard. */
+		onCaretMove?: () => void;
 		onInput?: () => void;
 		onKeydown?: (event: KeyboardEvent) => void;
 		onPaste?: (event: ClipboardEvent) => void;
@@ -31,6 +33,7 @@
 		contentHeight = $bindable(null),
 		disabled = false,
 		expanded = false,
+		onCaretMove,
 		onInput,
 		onKeydown,
 		onPaste,
@@ -62,6 +65,15 @@
 		return () => observer.disconnect();
 	});
 
+	const CARET_KEYS = /^(Arrow|Home$|End$|Page)/;
+
+	function movesCaret(event: KeyboardEvent): boolean {
+		return (
+			CARET_KEYS.test(event.key) ||
+			((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a')
+		);
+	}
+
 	// The form gets the keys and pastes first: whatever it handles (submit, pickers,
 	// pasted files) never reaches the editor
 	const extensions = [
@@ -69,7 +81,12 @@
 			keydown: (event) => {
 				onKeydown?.(event);
 
+				if (!event.defaultPrevented && movesCaret(event)) onCaretMove?.();
+
 				return event.defaultPrevented;
+			},
+			mousedown: () => {
+				onCaretMove?.();
 			},
 			paste: (event) => {
 				onPaste?.(event);
@@ -138,6 +155,10 @@
 	/** Cursor offset in the markdown source. */
 	export function getCaretOffset(): number {
 		return editor?.getCaretOffset() ?? 0;
+	}
+
+	export function getSelectionRange(): { from: number; to: number } {
+		return editor?.getSelectionRange() ?? { from: 0, to: 0 };
 	}
 
 	export function setCaretOffset(offset: number) {

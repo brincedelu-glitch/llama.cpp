@@ -346,7 +346,10 @@
 
 	const dictation = useBrowserDictation({
 		getCaretOffset: () => inputRef?.getCaretOffset() ?? value.length,
+		getSelectionRange: () =>
+			inputRef?.getSelectionRange() ?? { from: value.length, to: value.length },
 		getValue: () => value,
+		replaceText: (next, caret) => inputRef?.replaceText(next, caret),
 		setCaretOffset: (offset) => inputRef?.setCaretOffset(offset),
 		setValue: (next) => {
 			value = next;
@@ -365,7 +368,7 @@
 
 		dictation.toggle();
 		// back to the text, so Enter sends the message instead of pressing the button again
-		inputRef?.setCaretOffset(inputRef.getCaretOffset());
+		inputRef?.focus();
 	}
 
 	async function handleWorkingDirectoryChange(newDir: string | null) {
@@ -1113,6 +1116,7 @@
 					compact={isSingleRow}
 					{disabled}
 					expanded={isExpanded}
+					onCaretMove={() => dictation.caretMoved()}
 					onInput={() => {
 						voice.handleUserInput();
 						dictation.edited();

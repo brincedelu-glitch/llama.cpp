@@ -273,11 +273,13 @@ export class ChatMessageFlows {
 			if (!messageToDelete) return;
 
 			const currentPath = filterByLeafNodeId(allMessages, activeConv.currNode || '', false);
-			const isInCurrentPath = currentPath.some((m) => m.id === messageId);
+			// a reply goes with all of its versions, and what followed each of them
+			const deleted = this.versionsOf(allMessages, messageToDelete);
+			const isInCurrentPath = currentPath.some((m) => deleted.includes(m.id));
 
 			if (isInCurrentPath && messageToDelete.parent) {
 				const siblings = allMessages.filter(
-					(m) => m.parent === messageToDelete.parent && m.id !== messageId
+					(m) => m.parent === messageToDelete.parent && !deleted.includes(m.id)
 				);
 
 				if (siblings.length > 0) {
@@ -287,13 +289,13 @@ export class ChatMessageFlows {
 
 					await conversationsStore.updateCurrentNode(findLeafNode(allMessages, latestSibling.id));
 				} else if (messageToDelete.parent) {
-					await conversationsStore.updateCurrentNode(
-						findLeafNode(allMessages, messageToDelete.parent)
-					);
+					// nothing is left below the parent
+					await conversationsStore.updateCurrentNode(messageToDelete.parent);
 				}
 			}
 
-			await DatabaseService.deleteMessageCascading(activeConv.id, messageId);
+			for (const id of deleted) await DatabaseService.deleteMessageCascading(activeConv.id, id);
+
 			await conversationsStore.refreshActiveMessages();
 
 			conversationsStore.updateConversationTimestamp();
@@ -379,7 +381,6 @@ export class ChatMessageFlows {
 					: msg.extra
 						? JSON.parse(JSON.stringify(msg.extra))
 						: undefined;
-
 			const contextMark =
 				msg.role === MessageRole.USER
 					? contextMarkAfter(
@@ -520,8 +521,10 @@ export class ChatMessageFlows {
 			return { assistantMessages, messageTypes, totalCount: 1, userMessages };
 		}
 
-		const descendants = findDescendantMessages(allMessages, messageId);
-		const allToDelete = [messageId, ...descendants];
+		const versions = messageToDelete
+			? this.versionsOf(allMessages, messageToDelete)
+			: [messageId];
+		const allToDelete = versions.flatMap((id) => [id, ...findDescendantMessages(allMessages, id)]);
 		const messagesToDelete = allMessages.filter((m) => allToDelete.includes(m.id));
 
 		let assistantMessages = 0,
@@ -809,5 +812,14 @@ export class ChatMessageFlows {
 		if (expectedRole && message.role !== expectedRole) return null;
 
 		return { index, message };
+	}
+
+	/** The message, and for a reply its other versions: the replies to the same message. */
+	private versionsOf(allMessages: DatabaseMessage[], message: DatabaseMessage): string[] {
+		if (message.role !== MessageRole.ASSISTANT || !message.parent) return [message.id];
+
+		return allMessages
+			.filter((m) => m.parent === message.parent && m.role === MessageRole.ASSISTANT)
+			.map((m) => m.id);
 	}
 }

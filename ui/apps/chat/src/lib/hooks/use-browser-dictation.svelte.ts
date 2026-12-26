@@ -17,9 +17,11 @@ import {
 	joinSpeech,
 	type LocalSpeechOptions,
 	speechLanguage,
+	type SpeechResults,
 	speechText
 } from '#lib/utils/browser-speech.ts';
 import { punctuateSpeech } from '#lib/utils/spoken-punctuation.ts';
+import { eraseBefore, type VoiceCommand, voiceCommand } from '#lib/utils/voice-commands.ts';
 import { openVoiceMeter, type VoiceMeter } from '#lib/utils/voice-meter.ts';
 import { onDestroy } from 'svelte';
 import { toast } from 'svelte-sonner';
@@ -47,9 +49,16 @@ const MAX_REVIVALS = 2;
 /** How long a session that is dropped may take to say it ended. */
 const DROP_TIMEOUT_MS = 800;
 
+/** The message field, with what dictating over a selection and erasing by voice take. */
+export interface BrowserDictationTarget extends DictationTarget {
+	getSelectionRange: () => { from: number; to: number };
+	/** One edit the user can undo, reported back like typing. */
+	replaceText: (value: string, caret: number) => void;
+}
+
 type State = 'idle' | 'starting' | 'listening' | 'finishing';
 
-export function useBrowserDictation(target: DictationTarget) {
+export function useBrowserDictation(target: BrowserDictationTarget) {
 	const Recognition = browserSpeechRecognition();
 	const dictation = createDictation(target);
 
@@ -62,8 +71,14 @@ export function useBrowserDictation(target: DictationTarget) {
 	let quality: LocalSpeechOptions['quality'];
 	// the message before the dictated text, to tell whether that starts a sentence
 	let before = '';
-	// where the caret was left by the last words written; elsewhere, the user has put it there
-	let caret = -1;
+	// the words have their place in the message. They take it when the first one comes: at the caret,
+	// or over what is selected then
+	let isPlaced = false;
+	// the user went elsewhere in the message: the session under way ends where it was writing, and
+	// what is said next goes where they are
+	let isLeaving = false;
+	// set around dictation's own edits, which come back like the user's
+	let isOwnEdit = false;
 	// bumped when a dictation ends, so what is still on its way is dropped
 	let run = 0;
 	let finishTimer: ReturnType<typeof setTimeout> | undefined;
@@ -164,22 +179,94 @@ export function useBrowserDictation(target: DictationTarget) {
 		meter = opened;
 		revivals = 0;
 		heard = [];
-		before = target.getValue().slice(0, target.getCaretOffset());
-		caret = target.getCaretOffset();
-		dictation.begin();
+		isPlaced = false;
+		isLeaving = false;
 		listen(Recognition, id, online, 0);
 	}
 
-	/** Writes what was heard so far; the caret goes along unless the user has moved it. */
+	/** An edit of dictation's own, that the user can undo. */
+	function edit(next: string, at: number) {
+		isOwnEdit = true;
+		target.replaceText(next, at);
+		isOwnEdit = false;
+	}
+
+	/** Takes the place of the selection, if there is one. */
+	function place() {
+		const value = target.getValue();
+		const { from, to } = target.getSelectionRange();
+
+		if (from < to) edit(value.slice(0, from) + value.slice(to), from);
+
+		before = value.slice(0, from);
+		dictation.begin({ at: from });
+		isPlaced = true;
+	}
+
+	/** Leaves the text as the user's; what is said next finds a place of its own. */
+	function unplace() {
+		dictation.release();
+		heard = [];
+		current = '';
+		isPlaced = false;
+	}
+
+	/** Writes what was heard so far, the caret after it. */
 	function write(speech: string) {
-		const follows = target.getCaretOffset() === caret;
+		if (!isPlaced) {
+			if (!speech.trim()) return;
+
+			place();
+		}
 
 		dictation.write(punctuateSpeech(speech, before, lang));
 
-		if (follows) {
-			caret = dictation.end;
-			target.setCaretOffset(caret);
+		if (!isLeaving) target.setCaretOffset(dictation.end);
+	}
+
+	/** False when there is nothing to erase: the words are then part of the message. */
+	function erase(command: VoiceCommand): boolean {
+		const { from, to } = target.getSelectionRange();
+		const value = target.getValue();
+
+		if (!isPlaced && from < to) {
+			edit(value.slice(0, from) + value.slice(to), from);
+
+			return true;
 		}
+
+		// what was said last, as long as dictation still holds it; else the sentence before the caret
+		if (command.kind === 'last' && isPlaced && heard.length > 0) {
+			heard.pop();
+			write(joinSpeech(heard, lang));
+
+			return true;
+		}
+
+		const start = value.slice(0, from);
+		const left = eraseBefore(start, command);
+		const rest = command.kind === 'all' ? '' : value.slice(from);
+
+		if (left + rest === value) return false;
+
+		unplace();
+		edit(left + rest, left.length);
+
+		return true;
+	}
+
+	/** The user edited the message, or went elsewhere in it. */
+	function leave() {
+		if (!isPlaced || isLeaving || (state !== 'listening' && state !== 'starting')) return;
+
+		const session = recognition;
+
+		isLeaving = true;
+		session?.stop();
+		clearTimeout(watchTimer);
+		watchTimer = setTimeout(() => {
+			if (isLeaving && recognition === session) session?.abort();
+		}, FINISH_TIMEOUT_MS);
 	}
 
 	/** One recognition session; another follows when the browser ends it on a silence. */
@@ -195,6 +282,10 @@ export function useBrowserDictation(target: DictationTarget) {
 		let failure: string | null = null;
 		let hasResult = false;
 		let isDropped = false;
+		let hasLeft = false;
+		// results already dealt with: a command, and what was said before it
+		let taken = 0;
+		let pieces: string[] = [];
 
 		/** Replaces a deaf session, as turning the microphone off and on again does. */
 		const revive = (why: string) => {
@@ -248,11 +339,33 @@ export function useBrowserDictation(target: DictationTarget) {
 			hasResult = true;
 			revivals = 0;
 
-			const heardNow = followSpeech(current, speechText(results, lang));
+			for (let i = taken; i < results.length; i++) {
+				const command = commandIn(results, i);
+
+				if (!command || isLeaving) continue;
+
+				// still being said: not shown, it may be the start of a sentence
+				if (!results[i].isFinal) break;
+
+				for (let j = taken; j < i; j++) heard.push(speechText([results[j]], lang));
+
+				current = '';
+				taken = i + 1;
+
+				if (!erase(command)) heard.push(speechText([results[i]], lang));
+			}
+
+			const shown = Array.from(results).slice(taken);
+
+			if (shown.length > 0 && !shown[shown.length - 1].isFinal && commandIn(shown, shown.length - 1))
+				shown.pop();
+
+			const heardNow = followSpeech(current, speechText(shown, lang));
 
 			if (heardNow.kept) heard.push(heardNow.kept);
 
 			current = heardNow.current;
+			pieces = shown.map((result) => speechText([result], lang)).filter(Boolean);
 			write(joinSpeech([...heard, current], lang));
 		};
 		session.onerror = ({ error }) => {
@@ -265,10 +378,21 @@ export function useBrowserDictation(target: DictationTarget) {
 			if (isDropped) return next();
 
 			clearTimeout(watchTimer);
-			heard.push(current);
+
+			// kept as they were said, one by one, for "efface ça"
+			if (joinSpeech(pieces, lang) === current) heard.push(...pieces);
+			else if (current) heard.push(current);
+
 			current = '';
 
-			const short = Date.now() - startedAt < SHORT_SESSION_MS ? shortSessions + 1 : 0;
+			if (isLeaving) {
+				unplace();
+				isLeaving = false;
+				hasLeft = true;
+			}
+
+			const short =
+				!hasLeft && Date.now() - startedAt < SHORT_SESSION_MS ? shortSessions + 1 : 0;
 			const isOn = state === 'listening' || state === 'starting';
 
 			if (isOn && !failure && short < MAX_SHORT_SESSIONS) {
@@ -312,13 +436,16 @@ export function useBrowserDictation(target: DictationTarget) {
 
 		if (!dictation.active) return;
 
-		if (placeCaret) void dictation.finish({ liveText: null, transcript: null });
+		if (placeCaret && !isLeaving) void dictation.finish({ liveText: null, transcript: null });
 		else dictation.release();
 	}
 
+	const commandIn = (results: SpeechResults, index: number) =>
+		voiceCommand(results[index][0]?.transcript ?? '', lang);
+
 	/** Stops listening; the last words still come in. */
 	function stop() {
-		if (state === 'starting' && heard.length === 0) end();
+		if (state === 'starting' && !isPlaced) end();
 
 		if (state !== 'listening' && state !== 'starting') return;
 
@@ -330,8 +457,14 @@ export function useBrowserDictation(target: DictationTarget) {
 	onDestroy(() => end({ placeCaret: false }));
 
 	return {
+		/** The user placed the caret or selected something: what is said next goes there. */
+		caretMoved: leave,
 		/** Follows an edit the user typed while dictation writes into the message. */
-		edited: () => dictation.edited(),
+		edited: () => {
+			dictation.edited();
+
+			if (!isOwnEdit) leave();
+		},
 		/** Ends it now, with the words shown: the message is being sent. */
 		end: () => end({ placeCaret: false }),
 		get isActive() {

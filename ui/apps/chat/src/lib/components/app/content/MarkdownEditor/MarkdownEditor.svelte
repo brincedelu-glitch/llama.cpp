@@ -285,6 +285,13 @@
 		return view?.state.selection.main.head ?? 0;
 	}
 
+	/** The selected stretch of the markdown source, empty at the cursor when nothing is. */
+	export function getSelectionRange(): { from: number; to: number } {
+		const { from, to } = view?.state.selection.main ?? { from: 0, to: 0 };
+
+		return { from, to };
+	}
+
 	/** Focus the editor with the cursor at `offset` (default: the end of the text). */
 	export function focusAt(offset?: number) {
 		if (!view) return;

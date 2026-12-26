@@ -17,7 +17,7 @@ export interface BrowserSpeechRecognition extends EventTarget {
 	stop(): void;
 }
 
-export type SpeechResults = ArrayLike<ArrayLike<{ transcript: string }>>;
+export type SpeechResults = ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }>;
 
 type SpeechQuality = 'command' | 'conversation' | 'dictation';
 
