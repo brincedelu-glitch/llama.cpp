@@ -34,7 +34,7 @@
 </script>
 
 {#if items.length > 1}
-	<div class="sticky bottom-0 z-10 mt-4 flex-shrink-0">
+	<div class="sticky bottom-0 z-10 mt-4 flex-shrink-0" data-preview-keep>
 		<ScrollCarousel class="max-w-full" variant={ScrollCarouselVariant.CENTER}>
 			{#each items as item, index (item.id)}
 				<button

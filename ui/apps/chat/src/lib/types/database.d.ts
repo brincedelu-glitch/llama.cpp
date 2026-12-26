@@ -32,6 +32,10 @@ export interface DatabaseConversation {
 	archived?: boolean;
 	/** Sidebar group the conversation is sorted into. */
 	groupId?: string;
+	/** The character it is a conversation with, and what it had then: see charactersStore. */
+	characterId?: string;
+	characterName?: string;
+	characterVersion?: number;
 	pinned?: boolean;
 }
 

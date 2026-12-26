@@ -11,7 +11,11 @@
  * No state: the tasks of the conversation the chat is on live in `backgroundTasksStore`.
  */
 
-import { API_TOOLS_TASKS } from '#lib/constants/index.ts';
+import {
+	API_TOOLS_TASKS,
+	BACKGROUND_TASKS_RETRY_MAX_MS,
+	BACKGROUND_TASKS_RETRY_MS
+} from '#lib/constants/index.ts';
 import type {
 	BackgroundTask,
 	BackgroundTaskOutput,
@@ -19,8 +23,12 @@ import type {
 } from '#lib/types/index.ts';
 import { apiFetch } from '#lib/utils/api-fetch.ts';
 import { getAuthHeaders } from '#lib/utils/api-headers.ts';
+import { keepLiveLink } from '#lib/utils/live-link.ts';
 import { serverUrl } from '#lib/utils/server-config.ts';
 import { parseSseJsonStream } from '#lib/utils/sse.ts';
+
+/** llama-server gives a sign of life every 16 seconds */
+const BACKGROUND_TASKS_SILENCE_MS = 35_000;
 
 /** The query of a route that works on one task of one conversation */
 function taskParams(conversationId: string, id: number): URLSearchParams {
@@ -38,26 +46,44 @@ export class BackgroundTasksService {
 
 	/**
 	 * The tasks of a conversation: a `snapshot` of them, then an event every time one starts,
-	 * prints or ends. The stream stays open while the page keeps reading it, so a caller reads
-	 * it again when this generator returns or throws.
+	 * prints or ends. The stream stays open while the page keeps reading it; a stream that goes
+	 * away, or silent, is read again from a new snapshot until `signal` ends it.
 	 */
-	static async *events(
+	static follow(
 		conversationId: string,
-		signal?: AbortSignal
-	): AsyncGenerator<BackgroundTasksEvent> {
+		onEvent: (event: BackgroundTasksEvent) => void,
+		signal: AbortSignal
+	): Promise<void> {
 		const params = new URLSearchParams({ conv_ids: conversationId });
-		const response = await fetch(`${serverUrl(API_TOOLS_TASKS.EVENTS)}?${params}`, {
-			headers: { Accept: 'text/event-stream', ...getAuthHeaders() },
-			signal
+
+		return keepLiveLink({
+			open: async (linkSignal) => {
+				const response = await fetch(`${serverUrl(API_TOOLS_TASKS.EVENTS)}?${params}`, {
+					headers: { Accept: 'text/event-stream', ...getAuthHeaders() },
+					signal: linkSignal
+				});
+
+				if (!response.ok || !response.body) {
+					throw new Error(`background tasks answered ${response.status}`);
+				}
+
+				return response;
+			},
+			read: async (response, linkSignal) => {
+				for await (const { data } of parseSseJsonStream<BackgroundTasksEvent>(
+					response,
+					linkSignal
+				)) {
+					if (signal.aborted) return;
+
+					onEvent(data);
+				}
+			},
+			retryMaxMs: BACKGROUND_TASKS_RETRY_MAX_MS,
+			retryMs: BACKGROUND_TASKS_RETRY_MS,
+			signal,
+			silenceMs: BACKGROUND_TASKS_SILENCE_MS
 		});
-
-		if (!response.ok || !response.body) {
-			throw new Error(`background tasks answered ${response.status}`);
-		}
-
-		for await (const { data } of parseSseJsonStream<BackgroundTasksEvent>(response, signal)) {
-			yield data;
-		}
 	}
 
 	/** What a task printed since `from`; `skipped` says how much the server had dropped by then */

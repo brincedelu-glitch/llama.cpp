@@ -33,6 +33,8 @@ const INTERACTION_GRACE_MS = 400;
  * restarting it.
  */
 const GLIDE_TIME_CONSTANT_MS = 90;
+/** The same for a reader who comes back to a page that went on without them: no hurry. */
+const GENTLE_TIME_CONSTANT_MS = 260;
 /** A glide animates at least this long, to still be running when the new rows land. */
 const GLIDE_MIN_MS = 450;
 /** A glide that has not settled after animating this long ends with a jump. */
@@ -93,6 +95,7 @@ export class StickToBottom {
 	private enabled = true;
 	private glideFrame: number | null = null;
 	private glideSettleUntil = 0;
+	private glideTimeConstant = GLIDE_TIME_CONSTANT_MS;
 	private graceTimer: ReturnType<typeof setTimeout> | undefined;
 	/** The page height the landing is waiting for to stop changing. */
 	private landingHeight = 0;
@@ -229,7 +232,7 @@ export class StickToBottom {
 	 * those off. The press reset mirrors `scrollToBottom`: asking for the
 	 * bottom outranks the press that led here.
 	 */
-	glideToBottom(): void {
+	glideToBottom(gentle = false): void {
 		const el = this.container;
 
 		if (!el) return;
@@ -237,6 +240,7 @@ export class StickToBottom {
 		this.stick = true;
 		this.clearLanding();
 		this.pressedAt = -Infinity;
+		this.glideTimeConstant = gentle ? GENTLE_TIME_CONSTANT_MS : GLIDE_TIME_CONSTANT_MS;
 
 		if (
 			!this.enabled ||
@@ -475,7 +479,7 @@ export class StickToBottom {
 				return;
 			}
 
-			position += remaining * (1 - Math.exp(-dt / GLIDE_TIME_CONSTANT_MS));
+			position += remaining * (1 - Math.exp(-dt / this.glideTimeConstant));
 			el.scrollTop = position;
 			this.glideFrame = requestAnimationFrame(step);
 		};

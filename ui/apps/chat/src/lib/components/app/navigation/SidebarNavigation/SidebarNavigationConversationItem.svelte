@@ -8,6 +8,7 @@
 		DropdownMenuActions
 	} from '#lib/components/app/index.ts';
 	import { TruncatedText } from '#lib/components/app/index.ts';
+	import PersonnageAvatar from '#lib/components/app/personnages/PersonnageAvatar.svelte';
 	import {
 		FORK_TREE_DEPTH_PADDING,
 		ICON_CLASS_DEFAULT,
@@ -17,6 +18,7 @@
 	} from '#lib/constants/index.ts';
 	import { useLongPress } from '#lib/hooks/use-long-press.svelte.ts';
 	import { RouterService } from '#lib/services/router.service.ts';
+	import { charactersStore } from '#lib/stores/characters.svelte.ts';
 	import {
 		chatStore,
 		deviceStore,
@@ -75,6 +77,7 @@
 		dropdownOpen = true;
 	}
 
+	let character = $derived(charactersStore.get(conversation.characterId));
 	let isLoading = $derived(chatStore.getAllLoadingChats().includes(conversation.id));
 	let isLanding = $derived(sidebarDragStore.landingConvId === conversation.id);
 
@@ -312,11 +315,26 @@
 					</Tooltip.Root>
 				{/if}
 
-				<TruncatedText
-					class="text-body-sm max-md:text-body"
-					showTooltip={false}
-					text={conversation.name}
-				/>
+				{#if conversation.characterId}
+					{@const characterName = character?.nom ?? conversation.characterName ?? '?'}
+					<PersonnageAvatar class="size-7" name={characterName} src={character?.avatar} />
+
+					<span class="flex min-w-0 flex-col" data-slot="personnage-conversation">
+						<span class="truncate text-caption leading-4 text-muted-foreground">{characterName}</span>
+
+						<TruncatedText
+							class="text-body-sm leading-5 max-md:text-body"
+							showTooltip={false}
+							text={conversation.name}
+						/>
+					</span>
+				{:else}
+					<TruncatedText
+						class="text-body-sm max-md:text-body"
+						showTooltip={false}
+						text={conversation.name}
+					/>
+				{/if}
 			</div>
 
 			{#if !isSelectionMode && renderActionsDropdown}

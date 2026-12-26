@@ -3,6 +3,7 @@
 	import { APP_NAME, ROUTES } from '#lib/constants/index.ts';
 	import { useDeepLinkParams } from '#lib/hooks/use-deep-link-params.svelte.ts';
 	import { chatStore, conversationsStore, modelsStore, uiStore } from '#lib/stores/index.ts';
+	import { conversationSyncStore } from '#lib/stores/conversation-sync.svelte.ts';
 	import { goto } from '#lib/utils/navigation.ts';
 	import { afterNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -50,7 +51,17 @@
 			}
 
 			(async () => {
-				const success = await conversationsStore.loadConversation(chatId);
+				let success = await conversationsStore.loadConversation(chatId);
+
+				if (!success) {
+					const wanted = chatId;
+
+					await conversationSyncStore.find();
+
+					if (chatId !== wanted) return;
+
+					success = await conversationsStore.loadConversation(wanted);
+				}
 
 				if (!success) {
 					await goto(resolve(ROUTES.START));

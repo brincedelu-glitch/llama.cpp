@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { HOME_TILDE, SET_WORKING_DIRECTORY_LABEL } from '#lib/constants/index.ts';
+	import { charactersStore } from '#lib/stores/characters.svelte.ts';
 	import { conversationsStore, toolsStore } from '#lib/stores/index.ts';
 	import { lastPathSegment } from '#lib/utils/index.ts';
 
@@ -28,7 +29,7 @@
 <!-- a phone's chat header, beside the menu key: the chat's title and,
      under it, its working directory, which opens the picker -->
 <div
-	class="sidebar-reveal-pin-top pointer-events-none fixed top-(--corner-control-top) right-16 left-16 z-20 flex h-10 flex-col items-center justify-center text-center"
+	class="sidebar-reveal-pin-top pointer-events-none fixed top-(--corner-control-top) {charactersStore.available ? 'right-28' : 'right-16'} left-16 z-20 flex h-10 flex-col items-center justify-center text-center"
 >
 	<p class="w-full truncate text-body leading-5 font-semibold">{title}</p>
 

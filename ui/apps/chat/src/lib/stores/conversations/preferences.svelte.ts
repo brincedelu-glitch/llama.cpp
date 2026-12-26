@@ -23,6 +23,7 @@ import type {
 	ToolEntry,
 	ToolGroup
 } from '#lib/types/index.ts';
+import { characterRules } from '#lib/utils/character-rules.ts';
 
 /** Load reasoning effort default from localStorage, DEFAULT defers to the server */
 function loadReasoningEffortDefault(): ReasoningEffort {
@@ -71,6 +72,10 @@ function buildDisabledTools(conv: DatabaseConversation | null): Set<string> {
  * unset field has an empty policy, not a fallback to defaults.
  */
 function buildDisabledToolCategories(conv: DatabaseConversation | null): Set<ToolSource> {
+	// a card may come from anyone: the PC's tools are for the characters the user gave them to
+	if (conv?.characterId && !characterRules.allowsTools(conv.characterId))
+		return new Set(Object.values(ToolSource));
+
 	return new Set(
 		conv ? (conv.disabledToolCategories ?? []) : [...toolsStore.disabledToolCategories]
 	);
@@ -376,7 +381,8 @@ export class ConversationPreferences {
 	private async persistDisabledToolCategories(disabled: Set<ToolSource>): Promise<void> {
 		const conv = this.host.activeConversation;
 
-		if (!conv) return;
+		// a character without tools keeps its own choices for the day it has them
+		if (!conv || (conv.characterId && !characterRules.allowsTools(conv.characterId))) return;
 
 		const disabledToolCategories = disabled.size ? [...disabled] : undefined;
 

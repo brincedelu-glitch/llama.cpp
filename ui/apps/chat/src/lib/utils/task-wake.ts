@@ -81,15 +81,23 @@ export function wakesInARow(messages: DatabaseMessage[]): number {
 	return count;
 }
 
+/** How far a phone's clock may be from the PC's */
+const CLOCK_SLACK_MS = 120_000;
+
 /** Whether the model has read the end of a task already: it asked, or was woken for it. */
-export function knowsTaskEnded(messages: DatabaseMessage[], taskId: number): boolean {
+export function knowsTaskEnded(
+	messages: DatabaseMessage[],
+	{ id: taskId, started_at }: Pick<BackgroundTask, 'id' | 'started_at'>
+): boolean {
 	const report = `[background task ${taskId} `;
 	const wake = `\nNuméro : ${taskId}\n`;
 
 	return messages.some(
 		(m) =>
-			(m.role === MessageRole.TOOL &&
+			// llama-server counts from 1 again when it restarts: an older message is another task's
+			m.timestamp + CLOCK_SLACK_MS >= started_at * 1000 &&
+			((m.role === MessageRole.TOOL &&
 				(m.content.includes(`${report}exited`) || m.content.includes(`${report}stopped`))) ||
-			(m.isSynthetic === true && m.content.includes(wake))
+				(m.isSynthetic === true && m.content.includes(wake)))
 	);
 }

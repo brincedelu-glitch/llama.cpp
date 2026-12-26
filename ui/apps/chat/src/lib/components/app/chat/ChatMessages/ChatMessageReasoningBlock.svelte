@@ -1,9 +1,11 @@
 <script lang="ts">
+	import { ChevronUp } from '@lucide/svelte';
 	import { CollapsibleContentBlock, MarkdownContent } from '#lib/components/app/index.ts';
 	import { REASONING_SCROLL_AT_BOTTOM_THRESHOLD_PX, SETTINGS_KEYS } from '#lib/constants/index.ts';
 	import { AgenticSectionType } from '#lib/enums/index.ts';
 	import { settingsStore } from '#lib/stores/index.ts';
 	import type { AgenticSection, DatabaseMessageExtra } from '#lib/types/index.ts';
+	import { tick } from 'svelte';
 
 	interface Props {
 		section: AgenticSection;
@@ -50,6 +52,16 @@
 	const shimmerTitle = $derived(isPending && isStreaming);
 
 	let scrollEl: HTMLDivElement | undefined = $state();
+	let blockEl: HTMLDivElement | undefined = $state();
+
+	/** Folds from the bottom, and brings the title back when it was above the screen. */
+	async function handleFold() {
+		onToggle?.();
+		await tick();
+
+		if (blockEl && blockEl.getBoundingClientRect().top < 0)
+			blockEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+	}
 
 	const SCROLL_BOTTOM_THRESHOLD_PX = REASONING_SCROLL_AT_BOTTOM_THRESHOLD_PX;
 
@@ -126,6 +138,7 @@
 	});
 </script>
 
+<div bind:this={blockEl}>
 <CollapsibleContentBlock
 	class="my-2"
 	{onToggle}
@@ -150,7 +163,21 @@
 			</div>
 		{/if}
 	</div>
+
+	{#if onToggle}
+		<button
+			aria-label="Replier le raisonnement"
+			class="mt-1 flex w-full cursor-pointer items-center justify-center rounded-md py-1 text-muted-foreground/60 hover:bg-muted/50 hover:text-foreground"
+			data-slot="reasoning-fold"
+			onclick={handleFold}
+			title="Replier"
+			type="button"
+		>
+			<ChevronUp class="size-4" />
+		</button>
+	{/if}
 </CollapsibleContentBlock>
+</div>
 
 <style>
 	.reasoning-content.is-clamped {

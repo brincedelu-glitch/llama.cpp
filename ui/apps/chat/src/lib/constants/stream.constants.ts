@@ -19,3 +19,6 @@ export const SSE_LINE_SEPARATOR = '\n';
 
 // data field prefix and end-of-stream marker, owned by the harness's client
 export { SSE_DATA_PREFIX, SSE_DONE_MARKER } from '@ggml-org/llama-harness';
+
+/** How often a reply being written is drawn again: see StreamBatcher */
+export const STREAM_DRAW_INTERVAL_MS = 200;

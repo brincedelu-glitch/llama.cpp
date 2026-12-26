@@ -126,18 +126,29 @@
 		if (document.hidden) return;
 
 		untrack(() => {
-			if (stick.isNearBottom()) stick.glideToBottom();
+			if (stick.isNearBottom()) stick.glideToBottom(true);
 		});
 	});
 
-	/** A hidden page lays nothing out, so what came meanwhile was not followed. */
+	/** The end of the conversation, to tell whether it went on while the page was hidden. */
+	function conversationEnd(): string {
+		const messages = conversationsStore.activeMessages;
+		const last = messages.at(-1);
+
+		return `${page.params.id}|${messages.length}|${last?.id}|${last?.content.length}`;
+	}
+
+	let endWhenHidden = '';
 	let wasNearBottom = false;
 
+	// a hidden page lays nothing out, so what came meanwhile was not followed: the reader who
+	// comes back is carried down to it
 	function handleVisibilityChange() {
 		if (document.hidden) {
+			endWhenHidden = conversationEnd();
 			wasNearBottom = stick.isNearBottom();
-		} else if (wasNearBottom) {
-			stick.glideToBottom();
+		} else if (wasNearBottom || conversationEnd() !== endWhenHidden) {
+			stick.glideToBottom(true);
 		}
 	}
 

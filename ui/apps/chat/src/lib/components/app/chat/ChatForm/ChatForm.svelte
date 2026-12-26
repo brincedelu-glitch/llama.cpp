@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ChatFilesButton from '../ChatFiles/ChatFilesButton.svelte';
 	import ContextGaugeDrawer from './ChatFormContextGauge/ContextGaugeDrawer.svelte';
 	import { microphoneUnavailableReason, warmUpVoiceCapture } from '@ggml-org/llama-voice';
 	import { VoiceRecorder } from '@ggml-org/llama-voice/svelte';
@@ -13,7 +14,7 @@
 		ChatFormCurrentWorkingDirectory,
 		ChatFormInput,
 		ChatFormInputFileInputInvisible,
-        ChatFormPickers,
+		ChatFormPickers,
 		ChatFormSystemMessageAttachment,
 		ChatFormSystemMessageChip,
 		ChatFormToolsPopover,
@@ -46,14 +47,15 @@
 		SpecialFileType
 	} from '#lib/enums/index.ts';
 	import { type ComposerHandle, extensions } from '#lib/extensions/index.ts';
+	import { useBrowserDictation } from '#lib/hooks/use-browser-dictation.svelte.ts';
 	import { useChatFormExpansion } from '#lib/hooks/use-chat-form-expansion.svelte.ts';
 	import { useChatFormPickers } from '#lib/hooks/use-chat-form-pickers.svelte.ts';
-	import { useBrowserDictation } from '#lib/hooks/use-browser-dictation.svelte.ts';
 	import {
 		useChatFormVoice,
 		type VoiceRecorderLike
 	} from '#lib/hooks/use-chat-form-voice.svelte.ts';
 	import { agentMode } from '#lib/stores/agent-mode.svelte.ts';
+	import { conversationFilesStore } from '#lib/stores/conversation-files.svelte.ts';
 	import {
 		backgroundTasksStore,
 		chatStore,
@@ -79,6 +81,9 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import type { ClassValue } from 'svelte/elements';
 	import { toast } from 'svelte-sonner';
+
+	/** U+FFFC, what an app puts in plain text for an object the text can't hold. */
+	const OBJECT_REPLACEMENT_CHARACTER = '\uFFFC';
 
 	interface Props {
 		// Data
@@ -349,9 +354,7 @@
 		}
 	});
 	// a phone's keyboard has its own dictation, and a model that hears has its own microphone
-	let showDictation = $derived(
-		dictation.isSupported && !deviceStore.isMobile && !voice.showButton
-	);
+	let showDictation = $derived(dictation.isSupported && !deviceStore.isMobile && !voice.showButton);
 
 	function handleDictationClick() {
 		if (micUnavailableReason) {
@@ -573,7 +576,6 @@
 	 */
 	function keepEndInView() {
 		const viewport = window.visualViewport;
-
 		const place = () => {
 			const card = cardEl?.getBoundingClientRect();
 
@@ -584,16 +586,11 @@
 
 			const screenBottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
 			const chatForm = document.querySelector('.chat-screen-form-wrapper');
-			const bottom = Math.min(
-				screenBottom,
-				chatForm?.getBoundingClientRect().top || screenBottom
-			);
+			const bottom = Math.min(screenBottom, chatForm?.getBoundingClientRect().top || screenBottom);
 
 			window.scrollBy({ behavior: 'instant', top: card.bottom + EDIT_GAP_PX - bottom });
 		};
-
 		const placeSoon = () => requestAnimationFrame(place);
-
 		// reports the card's size once at first, then as it eases to the room it has left
 		const observer = new ResizeObserver(placeSoon);
 
@@ -740,8 +737,24 @@
 		}
 	}
 
+	// Ctrl/Cmd + Shift + V: the paste that follows stays text, however long. The paste event itself
+	// does not say which keys are down
+	let isPastingAsText = false;
+
+	function handlePasteKey(event: KeyboardEvent) {
+		if (event.key.toLowerCase() === 'v' || event.code === 'KeyV')
+			isPastingAsText = event.shiftKey && (event.ctrlKey || event.metaKey);
+	}
+
 	function handlePaste(event: ClipboardEvent) {
 		if (!event.clipboardData) return;
+
+		// a system message has no files: a long text turned into one would be lost
+		const isText = isPastingAsText || systemMode;
+
+		isPastingAsText = false;
+
+		if (isText && event.clipboardData.getData(MimeTypeText.PLAIN)) return;
 
 		const files = Array.from(event.clipboardData.items)
 			.filter((item) => item.kind === 'file')
@@ -907,6 +920,14 @@
 		}
 
 		dictation.end();
+
+		// a phone's keyboard can leave these where it met an element it could not read
+		if (value.includes(OBJECT_REPLACEMENT_CHARACTER)) {
+			value = value.replaceAll(OBJECT_REPLACEMENT_CHARACTER, '');
+			onValueChange?.(value);
+			await tick();
+		}
+
 		onSubmit?.();
 	}
 
@@ -946,6 +967,7 @@
 	}
 </script>
 
+<svelte:window onkeydowncapture={handlePasteKey} />
 <svelte:body onkeydown={handleBodyKeydown} />
 
 {#snippet systemMessageLeading()}
@@ -1153,7 +1175,6 @@
 							{disabled}
 							inline={isSingleRow}
 							isLoading={isLoading && !systemMode}
-							isReasoning={chatStore.isReasoning}
 							{isSendWaiting}
 							isVoiceRefining={voice.isRefining}
 							micWarning={micUnavailableReason ?? micError}
@@ -1206,7 +1227,7 @@
 		></div>
 	{/if}
 
-    <ChatFormToolsPopover bind:open={isToolsPanelOpen} anchor={cardEl} {disabled} />
+	<ChatFormToolsPopover bind:open={isToolsPanelOpen} anchor={cardEl} {disabled} />
 	<!-- The chips sit under the card. On a new chat, where the page centres the form, they
 	     hang below it and take no room: the card stays where it is as they come and go. Writing a
 	     system message is about that message alone, so the folder, the approvals, the model and its
@@ -1249,6 +1270,13 @@
 					</div>
 				{/if}
 
+				{#if isModelSelectorShown && !deviceStore.isMobile && conversationFilesStore.count > 0}
+					<!-- a message's edit form has none -->
+					<div {...agentItem}>
+						<ChatFilesButton />
+					</div>
+				{/if}
+
 				{#if systemMessageChip}
 					<ChatFormSystemMessageChip content={systemMessageChip} {disabled} />
 				{/if}
@@ -1263,7 +1291,6 @@
 				<!-- across from the folder: the approvals with llama-server's tools on, the model
 				     and its context; all of them fade in and out together -->
 				<div {...agentItem} class="ml-auto flex items-center gap-0.5">
-
 					{#if isModelSelectorShown && !deviceStore.isMobile}
 						<!-- the reasoning effort sits in the model picker, under the models -->
 						<div class="flex">

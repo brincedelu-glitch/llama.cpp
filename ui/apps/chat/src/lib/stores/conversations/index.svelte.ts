@@ -42,8 +42,14 @@ class ConversationsStore implements ConversationsPreferencesHost {
 	/** List of all conversations */
 	conversations = $state<DatabaseConversation[]>([]);
 
+	/** Goes up when another device changed the conversation on screen: its branches are read again. */
+	syncedChanges = $state(0);
+
 	/** Whether the store has been initialized */
 	isInitialized = $state(false);
+
+	/** Told of every piece of a message shown as it is written. */
+	onLiveUpdate: ((messageId: string) => void) | null = null;
 
 	/** Per-chat options (MCP overrides, reasoning effort, cwd), composed here. */
 	private _preferences = new ConversationPreferences(this);
@@ -787,6 +793,68 @@ class ConversationsStore implements ConversationsPreferencesHost {
 	}
 
 	/**
+	 * Shows what another device wrote in the database.
+	 *
+	 * @param rows - What changed: the list, the deleted chats, the messages, and the chats with
+	 *   a changed row
+	 * @param isRunning - A chat this page is writing in keeps its own path
+	 */
+	async showSynced(
+		rows: {
+			conversations: boolean;
+			deleted: string[];
+			messageIds: ReadonlySet<string>;
+			touched: ReadonlySet<string>;
+		},
+		isRunning: (convId: string) => boolean
+	): Promise<void> {
+		if (rows.conversations) await this.loadConversations();
+
+		const { deleted, messageIds, touched } = rows;
+		const activeId = this.activeConversation?.id;
+
+		if (deleted.length > 0) {
+			this.notifyConversationsDeleted(deleted);
+			tabsStore.removeTabs(deleted.filter((id) => id !== activeId));
+
+			if (activeId && deleted.includes(activeId)) {
+				this.clearActiveConversation();
+				await tabsStore.closeConversation(activeId);
+
+				return;
+			}
+		}
+
+		if (!activeId || !touched.has(activeId) || isRunning(activeId)) return;
+
+		const [conversation, messages] = await Promise.all([
+			DatabaseService.getConversation(activeId),
+			DatabaseService.getConversationMessages(activeId)
+		]);
+
+		// it can have changed, or started writing, during the read
+		if (!conversation || this.activeConversation?.id !== activeId || isRunning(activeId)) return;
+
+		this.applyConversationUpdate(activeId, conversation);
+
+		const path: DatabaseMessage[] = conversation.currNode
+			? (filterByLeafNodeId(messages, conversation.currNode, false) as DatabaseMessage[])
+			: messages;
+		const same = path.findIndex((message, i) => this.activeMessages[i]?.id !== message.id);
+		const kept = same === -1 ? path.length : same;
+
+		// the rows that stay are updated in place, so what is open or scrolled in them stays too
+		for (let i = 0; i < kept; i++) {
+			if (messageIds.has(path[i].id)) this.updateMessageAtIndex(i, path[i]);
+		}
+
+		if (kept < path.length || this.activeMessages.length > path.length)
+			this.activeMessages.splice(kept, this.activeMessages.length - kept, ...path.slice(kept));
+
+		this.syncedChanges++;
+	}
+
+	/**
 	 * Toggles the pinned status of a conversation. Pinning one that is archived
 	 * brings it back, since the Pinned section is where a pinned chat shows.
 	 *
@@ -892,6 +960,8 @@ class ConversationsStore implements ConversationsPreferencesHost {
 				target[key] = value;
 			}
 		}
+
+		this.onLiveUpdate?.(message.id);
 	}
 
 	/**

@@ -142,7 +142,7 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 			},
 			{
 				defaultValue: 2500,
-				help: 'On pasting long text, it will be converted to a file. You can control the file length by setting the value of this parameter. Value 0 means disable.',
+				help: 'On pasting long text, it will be converted to a file. You can control the file length by setting the value of this parameter. Value 0 means disable. Ctrl/Cmd + Shift + V always pastes as text.',
 				key: SETTINGS_KEYS.PASTE_LONG_TEXT_TO_FILE_LEN,
 				label: 'Paste long text to file length',
 				type: SettingsFieldType.INPUT

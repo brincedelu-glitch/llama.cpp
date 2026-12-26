@@ -37,7 +37,95 @@ class LlamaUiDatabase extends Dexie {
 
 const db = new LlamaUiDatabase();
 
+/** One row of the database, as the conversation sync names it. */
+export interface RowRef {
+	id: string;
+	table: keyof typeof IDXDB_TABLES;
+}
+
+export interface SyncedRow extends RowRef {
+	/** Null for a row to delete */
+	data: Record<string, unknown> | null;
+}
+
+type RowListener = (row: RowRef & { convId?: string }) => void;
+
+/** Set on the transaction that stores what another device wrote: that is no change of ours. */
+const FROM_SYNC = 'fromSync';
+
 export class DatabaseService {
+	/**
+	 * Stores rows another device wrote. A deleted conversation takes its messages along.
+	 *
+	 * @param rows - The rows, in the order they were written
+	 * @param isPending - A row changed here and not sent yet is left alone
+	 * @returns The rows that were stored
+	 */
+	static async applySyncedRows(
+		rows: SyncedRow[],
+		isPending: (row: RowRef) => boolean
+	): Promise<SyncedRow[]> {
+		return db.transaction('rw', [db.conversations, db.groups, db.messages], async () => {
+			(Dexie.currentTransaction as unknown as Record<string, unknown>)[FROM_SYNC] = true;
+
+			const stored = rows.filter((row) => !isPending(row));
+
+			for (const name of ['groups', 'conversations', 'messages'] as const) {
+				const own = stored.filter((row) => row.table === name);
+				const gone = own.filter((row) => !row.data).map((row) => row.id);
+				const table = db.table<Record<string, unknown>, string>(name);
+
+				await table.bulkPut(own.flatMap((row) => (row.data ? [row.data] : [])));
+				await table.bulkDelete(gone);
+
+				if (name === 'conversations' && gone.length > 0)
+					await db.messages.where('convId').anyOf(gone).delete();
+			}
+
+			return stored;
+		});
+	}
+
+	/** The keys of every row. */
+	static async getRowKeys(): Promise<RowRef[]> {
+		const keys: RowRef[] = [];
+
+		for (const table of ['conversations', 'groups', 'messages'] as const) {
+			for (const id of await db.table(table).toCollection().primaryKeys())
+				keys.push({ id: String(id), table });
+		}
+
+		return keys;
+	}
+
+	/** The rows of these keys, undefined for the ones that are gone. */
+	static async getRows(
+		table: RowRef['table'],
+		ids: string[]
+	): Promise<(Record<string, unknown> | undefined)[]> {
+		return db.table<Record<string, unknown>, string>(table).bulkGet(ids);
+	}
+
+	/** Tells of every row this page writes or deletes, whichever method does it. */
+	static onRowChange(listener: RowListener): void {
+		for (const name of ['conversations', 'groups', 'messages'] as const) {
+			const table = db.table<Record<string, unknown>, string>(name);
+			const tell = (id: unknown, row: Record<string, unknown>, transaction: unknown) => {
+				if ((transaction as Record<string, unknown>)[FROM_SYNC]) return;
+
+				listener({ convId: row?.convId as string | undefined, id: String(id), table: name });
+			};
+
+			table.hook('creating', (id, row, transaction) => tell(id ?? row.id, row, transaction));
+			table.hook('updating', (_changes, id, row, transaction) => {
+				tell(id, row, transaction);
+
+				return undefined;
+			});
+			table.hook('deleting', (id, row, transaction) => tell(id, row, transaction));
+		}
+	}
+
 	/**
 	 * Deletes multiple conversations in a single transaction. Each deleted
 	 * conversation has its direct children reparented to the nearest surviving
@@ -490,6 +578,9 @@ export class DatabaseService {
 				});
 				const lastClonedMessage = clonedMessages[clonedMessages.length - 1];
 				const newConv: DatabaseConversation = {
+					characterId: sourceConv.characterId,
+					characterName: sourceConv.characterName,
+					characterVersion: sourceConv.characterVersion,
 					currNode: lastClonedMessage.id,
 					cwd: sourceConv.cwd,
 					disabledToolCategories: sourceConv.disabledToolCategories

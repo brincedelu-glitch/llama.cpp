@@ -1,7 +1,7 @@
 <script lang="ts">
 	import ChatFormActionDictate from './ChatFormActionDictate.svelte';
 	import { Button } from '@ggml-org/llama-ui/ui/button';
-	import { LoaderCircle, SkipForward, Square, X } from '@lucide/svelte';
+	import { LoaderCircle, Square, X } from '@lucide/svelte';
 	import {
 		ChatFormActionRecord,
 		ChatFormActionsAdd,
@@ -20,13 +20,7 @@
 	import { setChatFormActionsContext } from '#lib/contexts/index.ts';
 	import { useChatFormModel } from '#lib/hooks/use-chat-form-model.svelte.ts';
 	import { useShowContextGauge } from '#lib/hooks/use-context-gauge.svelte.ts';
-	import { ChatService } from '#lib/services/index.ts';
-	import {
-		contextStatsStore,
-		conversationsStore,
-		deviceStore,
-		toolsStore
-	} from '#lib/stores/index.ts';
+	import { contextStatsStore, deviceStore, toolsStore } from '#lib/stores/index.ts';
 	import { abbreviateWorkingDir } from '#lib/utils/index.ts';
 	import { cubicInOut } from 'svelte/easing';
 	import { fade, slide } from 'svelte/transition';
@@ -40,7 +34,6 @@
 		/** Lay the actions out in the row around them, the add button first, the rest last. */
 		inline?: boolean;
 		isLoading?: boolean;
-		isReasoning?: boolean;
 		/** A send was asked for and waits for the dictated text to be refined. */
 		isSendWaiting?: boolean;
 		/** The dictated text in the message is still being refined. */
@@ -85,7 +78,6 @@
 		disabled = false,
 		inline = false,
 		isLoading = false,
-		isReasoning = false,
 		isSendWaiting = false,
 		isVoiceRefining = false,
 		micWarning = null,
@@ -137,11 +129,6 @@
 	export function openModelSelector() {
 		selectorModelRef?.open();
 	}
-	// the streaming assistant message carries both the completion id and the model that
-	// produced it, targeting reasoning control from the same source keeps them consistent
-	let activeMessage = $derived(
-		conversationsStore.activeMessages[conversationsStore.activeMessages.length - 1]
-	);
 
 	const showContextGauge = useShowContextGauge();
 
@@ -222,7 +209,9 @@
 	{/if}
 
 	{#if showAddButton}
-		<div class={['flex items-center gap-2', inline ? 'order-first' : 'mr-auto max-md:gap-1']}>
+		<div
+			class={['flex items-center gap-2', inline ? 'order-first' : 'mr-auto shrink-0 max-md:gap-1']}
+		>
 			<ChatFormActionsAdd />
 
 			<!-- on a phone the context gauge is a key of the form, between the + menu and the model -->
@@ -243,7 +232,7 @@
 				easing: cubicInOut
 			}}
 			out:fade={{ duration: CHAT_FORM_CONTROLS_FADE_MS, easing: cubicInOut }}
-			class="flex items-center gap-0.5 md:mr-2 md:gap-1.5"
+			class="flex items-center gap-0.5 max-md:min-w-0 md:mr-2 md:gap-1.5"
 		>
 			{#if showModelSelector}
 				<!-- the reasoning effort sits in the model picker, under the models -->
@@ -273,23 +262,6 @@
 
 			{isSendWaiting ? VOICE_MODE_MESSAGE.sendAfterRefining : VOICE_MODE_MESSAGE.refining}
 		</span>
-	{/if}
-
-	{#if isReasoning && !canSend}
-		<Button
-			class="group size-8 rounded-full p-0 max-md:size-9"
-			onclick={() =>
-				ChatService.stopReasoning(activeMessage?.completionId ?? '', activeMessage?.model)}
-			title="Skip reasoning"
-			type="button"
-			variant="secondary"
-		>
-			<span class="sr-only">Skip reasoning</span>
-
-			<SkipForward
-				class="{ICON_CLASS_DEFAULT} stroke-muted-foreground group-hover:stroke-foreground"
-			/>
-		</Button>
 	{/if}
 
 	{#snippet record(filled: boolean)}
@@ -322,7 +294,7 @@
 
 	{#if showStop}
 		<Button
-			class="group size-8 rounded-full p-0 max-md:size-9 hover:bg-destructive/10!"
+			class="group size-8 shrink-0 rounded-full p-0 max-md:size-9 hover:bg-destructive/10!"
 			onclick={onStop}
 			type="button"
 			variant="secondary"

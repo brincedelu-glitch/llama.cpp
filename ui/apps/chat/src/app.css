@@ -391,7 +391,8 @@
 		-webkit-background-clip: text;
 		-webkit-text-fill-color: transparent;
 		font-weight: 500;
-		animation: shimmer 1s linear infinite;
+		/* in steps, with .animate-spin below: a smooth one has the graphics card draw the page at every frame, for as long as the model writes with it */
+		animation: shimmer 1.2s steps(6) infinite;
 	}
 
 	@keyframes shimmer {
@@ -493,4 +494,10 @@ html[data-app-open='opening'] .app-open-fade {
 	html[data-app-open='opening'] .app-open-fade {
 		animation: none;
 	}
+}
+
+/* see .shimmer-text */
+.animate-spin {
+	animation-timing-function: steps(8) !important;
+	animation-duration: 1.6s !important;
 }

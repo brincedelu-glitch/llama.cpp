@@ -16,6 +16,11 @@ describe('spoken punctuation', () => {
 		);
 	});
 
+	it('takes a point said alone for a full stop', () => {
+		expect(fr('Je finis à 6h. Point. Même si')).toBe('Je finis à 6h. Même si');
+		expect(fr('Voilà. Point important')).toBe('Voilà. Point important');
+	});
+
 	it('leaves words and names alone', () => {
 		expect(fr('un point important sur les virgules')).toBe('Un point important sur les virgules');
 		expect(fr('coucou virgule. William est là')).toBe('Coucou, William est là');

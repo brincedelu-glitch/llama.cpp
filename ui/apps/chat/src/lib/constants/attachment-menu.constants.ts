@@ -73,6 +73,8 @@ export const ATTACHMENT_MENU_TEXT = {
 	ALL_TOOLS: 'All tools',
 	BACK: 'Back',
 	CAMERA: 'Camera',
+	/** On a phone, the photo gallery. */
+	GALLERY: 'Galerie photo',
 	CLOSE: 'Close',
 	DESCRIPTION: 'Add files, system prompt or pick the tools the model may call',
 	DISABLE_GROUP: (group: string) => `Disable ${group}`,

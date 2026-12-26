@@ -10,7 +10,15 @@
 	import { SHEET_CONTENT_CLASS } from '@ggml-org/llama-ui/constants';
 	import * as Drawer from '@ggml-org/llama-ui/ui/drawer';
 	import { Switch } from '@ggml-org/llama-ui/ui/switch';
-	import { Camera, Folder, MessageSquare, Paperclip, PencilRuler } from '@lucide/svelte';
+	import {
+		Camera,
+		Files,
+		Folder,
+		Images,
+		MessageSquare,
+		Paperclip,
+		PencilRuler
+	} from '@lucide/svelte';
 	import { ChatFormCurrentWorkingDirectory } from '#lib/components/app/chat/index.ts';
 	import { McpLogo } from '#lib/components/app/misc/index.ts';
 	import SettingsSheetTools, {
@@ -27,6 +35,7 @@
 	import { AddSheetPage, AttachmentAction, SettingsSheetPage } from '#lib/enums/index.ts';
 	import { useAttachmentMenu } from '#lib/hooks/use-attachment-menu.svelte.ts';
 	import { useToolsPanel } from '#lib/hooks/use-tools-panel.svelte.ts';
+	import { conversationFilesStore } from '#lib/stores/conversation-files.svelte.ts';
 	import { toolsStore } from '#lib/stores/index.ts';
 	import type { ToolGroup } from '#lib/types/index.ts';
 	import { getToolDisplay } from '#lib/utils/index.ts';
@@ -58,10 +67,11 @@
 	const pages = useSheetPages<Page>({ id: AddSheetPage.ROOT });
 	const page = $derived(pages.page);
 
-	/** What the camera row's picker takes: a photo. */
-	const CAMERA_ACCEPT = 'image/*';
+	/** What the camera's and the gallery's pickers take: photos. */
+	const PHOTO_ACCEPT = 'image/*';
 
 	let cameraInput: HTMLInputElement | undefined = $state();
+	let galleryInput: HTMLInputElement | undefined = $state();
 	let filesInput: HTMLInputElement | undefined = $state();
 
 	const attachmentMenu = useAttachmentMenu(
@@ -170,9 +180,19 @@
 <!-- hidden pickers: capture opens the camera on phones, the plain input the system file picker -->
 <input
 	bind:this={cameraInput}
-	accept={CAMERA_ACCEPT}
+	accept={PHOTO_ACCEPT}
 	capture="environment"
 	class="hidden"
+	onchange={handleFilesSelect}
+	type="file"
+/>
+
+<!-- images alone and no capture: a phone opens its photo gallery -->
+<input
+	bind:this={galleryInput}
+	accept={PHOTO_ACCEPT}
+	class="hidden"
+	multiple
 	onchange={handleFilesSelect}
 	type="file"
 />
@@ -227,6 +247,10 @@
 			<InsetListRow icon={Camera} onclick={() => cameraInput?.click()}>
 				{ATTACHMENT_MENU_TEXT.CAMERA}
 			</InsetListRow>
+
+			<InsetListRow icon={Images} onclick={() => galleryInput?.click()}>
+				{ATTACHMENT_MENU_TEXT.GALLERY}
+			</InsetListRow>
 		{/if}
 
 		<InsetListRow icon={Paperclip} onclick={handleAddFiles}>
@@ -240,6 +264,22 @@
 				</span>
 			{/if}
 		</InsetListRow>
+
+		{#if conversationFilesStore.count > 0}
+			<InsetListRow
+				icon={Files}
+				onclick={() => {
+					drawerOpen = false;
+					conversationFilesStore.open = true;
+				}}
+			>
+				<span class="flex-1">Pièces jointes de la conversation</span>
+
+				<span class="text-body-sm text-muted-foreground tabular-nums">
+					{conversationFilesStore.count}
+				</span>
+			</InsetListRow>
+		{/if}
 	</InsetList>
 
 	<InsetList>

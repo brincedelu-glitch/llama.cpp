@@ -74,6 +74,28 @@ export function joinSpeech(pieces: string[], lang: string): string {
 		.join(UNSPACED_LANGUAGE.test(lang) ? '' : ' ');
 }
 
+/** Below this, a text that shrinks is a correction of its first words */
+const SHORT_SPEECH_CHARS = 20;
+const SAME_START_CHARS = 8;
+
+/**
+ * What to keep of a session that heard `before` and now says `now`. The text grows and gets
+ * corrected, but a browser may also hand over an empty or restarted list, at the end of a sentence
+ * for one: that takes nothing back. `kept` is speech to put aside, since `current` starts anew.
+ */
+export function followSpeech(before: string, now: string): { current: string; kept: string } {
+	if (!now.trim()) return { current: before, kept: '' };
+
+	if (before.length < SHORT_SPEECH_CHARS || now.length * 2 >= before.length)
+		return { current: now, kept: '' };
+
+	const start = (text: string) => text.trim().slice(0, SAME_START_CHARS).toLowerCase();
+
+	return start(before) === start(now)
+		? { current: before, kept: '' }
+		: { current: now, kept: before };
+}
+
 /** The text of a recognition session so far, its last words still open to change. */
 export function speechText(results: SpeechResults, lang: string): string {
 	return joinSpeech(

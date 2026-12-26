@@ -37,6 +37,7 @@ import { draftMessagesStore } from '#lib/stores/chat/drafts.svelte.ts';
 import { type ChatFlowsHost, ChatMessageFlows } from '#lib/stores/chat/flows.svelte.ts';
 import { chatProcessingStore } from '#lib/stores/chat/processing.svelte.ts';
 import { type ChatStreamHost, ChatStreamManager } from '#lib/stores/chat/streams.svelte.ts';
+import { atelierStore } from '#lib/stores/atelier.svelte.ts';
 import { conversationsStore } from '#lib/stores/conversations/index.svelte.ts';
 import { serverStore } from '#lib/stores/llama-server.svelte.ts';
 import { modelsStore } from '#lib/stores/models/index.svelte.ts';
@@ -70,12 +71,15 @@ import {
 	normalizeModelName,
 	overflowKeptSteps,
 	shouldAutoCompact,
+	sleep,
 	sliceAtLastCompaction,
 	timingsTokens,
 	toolActivityOf
 } from '#lib/utils/index.ts';
+import { withMissionBlock } from '#lib/utils/mission-block.ts';
 import { parseTaskWake } from '#lib/utils/task-wake.ts';
 import { SvelteMap } from 'svelte/reactivity';
+import { toast } from 'svelte-sonner';
 
 class ChatStore implements ChatStreamHost, ChatFlowsHost {
 	chatReasoningStates = new SvelteMap<string, boolean>();
@@ -86,8 +90,23 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 	errorDialogState = $state<ErrorDialogState | null>(null);
 	// true while any conversation has a local pipe, not only the active one
 	isAnyLoading = $derived(this.activity.hasLocal);
-	// true while the active conversation has a local pipe (send, attach or resume-wait)
-	isLoading = $derived(this.activity.isLocal(conversationsStore.activeConversation?.id ?? ''));
+	/** What another device runs, when the conversations are shared: see conversationSyncStore. */
+	elsewhere: {
+		/** Brings what the other devices wrote */
+		fresh: () => Promise<void>;
+		/** Hands a message to the device that runs the conversation; false when nobody took it */
+		send: (convId: string, text: string) => Promise<boolean>;
+		/** Known whether another device runs something */
+		settled: () => Promise<void>;
+		stop: (convId: string) => Promise<boolean>;
+	} | null = null;
+	// true while the active conversation has a pipe, here (send, attach or resume-wait) or on
+	// another device
+	isLoading = $derived.by(() => {
+		const id = conversationsStore.activeConversation?.id ?? '';
+
+		return this.activity.isLocal(id) || this.activity.isElsewhere(id);
+	});
 	// true while the active conversation streams reasoning content but no visible content yet
 	isReasoning = $derived(
 		this.chatReasoningStates.get(conversationsStore.activeConversation?.id ?? '') ?? false
@@ -394,6 +413,11 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 	 * remote-running snapshot) live in ChatStreamManager.
 	 */
 	async discoverActiveStream(convId: string): Promise<void> {
+		// the stream belongs to the device that runs it, as long as there is one
+		await this.elsewhere?.settled();
+
+		if (this.activity.isElsewhere(convId)) return;
+
 		return this.streams.discoverActiveStream(convId);
 	}
 
@@ -590,11 +614,15 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 	}
 
 	isChatLoading(convId: string): boolean {
-		return this.activity.isLocal(convId);
+		return this.activity.isLocal(convId) || this.activity.isElsewhere(convId);
 	}
 
 	isChatLoadingInternal(convId: string): boolean {
-		return this.activity.isLocal(convId) || this.chatStreamingStates.has(convId);
+		return (
+			this.activity.isLocal(convId) ||
+			this.chatStreamingStates.has(convId) ||
+			this.activity.isElsewhere(convId)
+		);
 	}
 
 	/**
@@ -611,7 +639,9 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 	/** True while the active conversation has a live streaming pipe. */
 	isStreaming(): boolean {
-		return this.chatStreamingStates.has(conversationsStore.activeConversation?.id ?? '');
+		const id = conversationsStore.activeConversation?.id ?? '';
+
+		return this.chatStreamingStates.has(id) || this.activity.isElsewhere(id);
 	}
 
 	/**
@@ -805,7 +835,15 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 	async sendMessage(content: string, extras?: DatabaseMessageExtra[]): Promise<void> {
 		if (!content.trim() && (!extras || extras.length === 0)) return;
 
+		await this.elsewhere?.fresh();
+
 		const activeConv = conversationsStore.activeConversation;
+
+		if (activeConv && this.activity.isElsewhere(activeConv.id)) {
+			await this.sendElsewhere(activeConv.id, content, extras);
+
+			return;
+		}
 
 		// writing in a filed-away chat brings it back to the sidebar, with or without its tab
 		if (activeConv?.archived)
@@ -813,14 +851,14 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 		// If agentic loop is running, inject as a steering message instead of starting a new flow
 		if (activeConv && agenticStore.isRunning(activeConv.id)) {
-			agenticStore.injectSteeringMessage(activeConv.id, content, extras);
+			this.queueForRun(activeConv.id, content, extras);
 
 			return;
 		}
 
 		// If non-agentic streaming is active, queue as a pending message to send after completion
 		if (activeConv && this.isChatLoadingInternal(activeConv.id)) {
-			this.injectPendingMessage(activeConv.id, content, extras);
+			this.queueForRun(activeConv.id, content, extras);
 
 			return;
 		}
@@ -838,6 +876,11 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 		const allExtras = pendingExtras.length > 0 ? [...(extras || []), ...pendingExtras] : extras;
 
 		let isNewConversation = false;
+		// a character's conversation is there before its first message
+		const isUnnamed =
+			!activeConv ||
+			(!!activeConv.characterId &&
+				!conversationsStore.activeMessages.some((m) => m.role === MessageRole.USER));
 
 		if (!activeConv) {
 			await conversationsStore.createConversation();
@@ -906,7 +949,7 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 				parseTaskWake(content) ? true : undefined
 			);
 
-			if (isNewConversation && content)
+			if (isUnnamed && content)
 				await conversationsStore.applyTitleFromContent(currentConv.id, content);
 
 			const assistantMessage = await this.createAssistantMessage(userMessage.id);
@@ -918,7 +961,7 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 				undefined,
 				undefined,
 				undefined,
-				settingsStore.config.titleGenerationUseLLM && isNewConversation ? content : undefined
+				settingsStore.config.titleGenerationUseLLM && isUnnamed ? content : undefined
 			);
 		} catch (error) {
 			if (isAbortError(error)) {
@@ -944,6 +987,52 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			});
 		}
 	}
+	/**
+	 * Queues a message for the run under way, after the one that waits already: only one does, and
+	 * it was sent too.
+	 */
+	queueForRun(convId: string, content: string, extras: DatabaseMessageExtra[] = []): void {
+		const isAgentic = agenticStore.isRunning(convId);
+		const waiting = isAgentic
+			? agenticStore.getPendingSteeringMessageContent(convId)
+			: this.getPendingMessageContent(convId);
+		const waitingExtras = isAgentic
+			? agenticStore.getPendingSteeringMessageExtras(convId)
+			: this.getPendingMessageExtras(convId);
+		const text = [waiting ?? '', content].filter((part) => part.trim()).join('\n\n');
+		const allExtras = [...(waitingExtras ?? []), ...extras];
+		const files = allExtras.length > 0 ? allExtras : undefined;
+
+		if (isAgentic) agenticStore.injectSteeringMessage(convId, text, files);
+		else this.injectPendingMessage(convId, text, files);
+	}
+
+	/** The conversation goes on on another device: the message goes there, like one queued here. */
+	private async sendElsewhere(
+		convId: string,
+		content: string,
+		extras?: DatabaseMessageExtra[]
+	): Promise<void> {
+		const isTextOnly = !extras || extras.length === 0;
+
+		if (isTextOnly && (await this.elsewhere?.send(convId, content))) {
+			toast.success('Message transmis', {
+				description: 'Il sera lu dès que la réponse en cours le permet.',
+				duration: 2500
+			});
+
+			return;
+		}
+
+		// back in the box: nothing written is lost
+		draftMessagesStore.returnQueuedMessage(convId, content, extras ?? [], true);
+		toast.info('Une réponse est en cours sur un autre appareil', {
+			description: isTextOnly
+				? 'Ton message est resté dans la zone de texte.'
+				: 'Les pièces jointes devront attendre qu’elle soit finie.'
+		});
+	}
+
 	setChatLoading(convId: string, loading: boolean): void {
 		if (loading) {
 			this.activity.markLocal(convId);
@@ -989,6 +1078,18 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 	}
 
 	async stopGenerationForChat(convId: string): Promise<void> {
+		if (this.activity.isElsewhere(convId)) {
+			if (!(await this.elsewhere?.stop(convId)))
+				toast.info('L’autre appareil ne répond pas', {
+					description: 'Le travail s’y arrêtera ou reprendra ici tout seul.'
+				});
+
+			// it says itself when it has stopped
+			for (let i = 0; i < 30 && this.activity.isElsewhere(convId); i++) await sleep(100);
+
+			return;
+		}
+
 		// before the first await: the flow winding down must find no queued message to send
 		this.returnQueuedMessages(convId);
 		await this.savePartialResponseIfNeeded(convId);
@@ -2024,7 +2125,8 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			}
 
 			const stored: Partial<DatabaseMessage> = {
-				content: summary,
+				// the mission, word for word from the harness's disk, follows the summary
+				content: withMissionBlock(summary, await atelierStore.missionText(convId)),
 				kept: preserve,
 				toolActivity: toolActivityOf(source.slice(0, cut), {
 					cwd: conversationsStore.activeConversation?.cwd,

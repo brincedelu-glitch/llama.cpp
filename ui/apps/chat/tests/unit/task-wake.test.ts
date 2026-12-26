@@ -50,10 +50,14 @@ describe('task wake', () => {
 		});
 		const running = message({ content: '[background task 8 running]', role: MessageRole.TOOL });
 
-		expect(knowsTaskEnded([asked], 7)).toBe(true);
-		expect(knowsTaskEnded([running], 8)).toBe(false);
-		expect(knowsTaskEnded([wake], 42)).toBe(true);
-		expect(knowsTaskEnded([wake], 4)).toBe(false);
+		const task = (id: number, started_at = 0) => ({ id, started_at });
+
+		expect(knowsTaskEnded([asked], task(7))).toBe(true);
+		expect(knowsTaskEnded([running], task(8))).toBe(false);
+		expect(knowsTaskEnded([wake], task(42))).toBe(true);
+		expect(knowsTaskEnded([wake], task(4))).toBe(false);
+		// the server restarted since, and counts from 1 again
+		expect(knowsTaskEnded([{ ...wake, timestamp: 1000 }], task(42, 1000))).toBe(false);
 	});
 
 	it('says how long in short', () => {

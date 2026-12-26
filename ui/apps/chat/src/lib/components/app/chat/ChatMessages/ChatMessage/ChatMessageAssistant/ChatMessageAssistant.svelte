@@ -16,7 +16,14 @@
 	import { getChatMessageEditContext } from '#lib/contexts/index.ts';
 	import { AgenticSectionType, MessageRole } from '#lib/enums/index.ts';
 	import { useProcessingState } from '#lib/hooks/use-processing-state.svelte.ts';
-	import { chatStore, modelsStore, serverStore, settingsStore } from '#lib/stores/index.ts';
+	import { charactersStore } from '#lib/stores/characters.svelte.ts';
+	import {
+		chatStore,
+		conversationsStore,
+		modelsStore,
+		serverStore,
+		settingsStore
+	} from '#lib/stores/index.ts';
 	import {
 		deriveAgenticSections,
 		formatLocalIso,
@@ -53,7 +60,19 @@
 	let currentConfig = $derived(settingsStore.config);
 	let isRouter = $derived(serverStore.isRouterMode);
 
-	let assistantAvatar = $derived(currentConfig[SETTINGS_KEYS.ASSISTANT_AVATAR] as string);
+	// in a character's conversation, its own picture in place of the assistant's
+	let characterConversation = $derived(
+		conversationsStore.activeConversation?.id === message.convId &&
+			conversationsStore.activeConversation.characterId
+			? conversationsStore.activeConversation
+			: null
+	);
+	let character = $derived(charactersStore.get(characterConversation?.characterId));
+	let assistantAvatar = $derived(
+		characterConversation
+			? (character?.avatar ?? '')
+			: (currentConfig[SETTINGS_KEYS.ASSISTANT_AVATAR] as string)
+	);
 
 	let showRawOutput = $state(false);
 
@@ -192,7 +211,10 @@
 <div class="flex w-full items-start gap-3 {className}">
 	{#if assistantAvatar?.startsWith('data:image/')}
 		<div class="pt-0.5">
-			<ChatMessageAssistantAvatar src={assistantAvatar} />
+			<ChatMessageAssistantAvatar
+				loadFull={character ? () => charactersStore.picture(character.id) : undefined}
+				src={assistantAvatar}
+			/>
 		</div>
 	{/if}
 
@@ -206,6 +228,10 @@
 		class="chat-message-assistant text-md group w-full min-w-0 leading-7.5"
 		role="group"
 	>
+		{#if characterConversation}
+			<p class="text-label leading-5">{character?.nom ?? characterConversation.characterName}</p>
+		{/if}
+
 		{#if editCtx.isEditing}
 			<ChatMessageEditForm />
 		{:else}

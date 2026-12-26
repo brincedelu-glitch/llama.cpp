@@ -52,17 +52,21 @@
 {#if currentItem}
 	{#key currentItem.id}
 		{#if isPdf}
-			<ChatAttachmentsPreviewCurrentItemPdf
-				{activeModelId}
-				{currentItem}
-				displayName={currentItem.name}
-				{displayTextContent}
-				{hasVisionModality}
-			/>
+			<div class="contents" data-preview-keep>
+				<ChatAttachmentsPreviewCurrentItemPdf
+					{activeModelId}
+					{currentItem}
+					displayName={currentItem.name}
+					{displayTextContent}
+					{hasVisionModality}
+				/>
+			</div>
 		{:else if isImage}
 			<ChatAttachmentsPreviewCurrentItemImage {currentItem} {displayPreview} />
 		{:else if isText && displayTextContent}
-			<ChatAttachmentsPreviewCurrentItemText {displayTextContent} {language} />
+			<div class="contents" data-preview-keep>
+				<ChatAttachmentsPreviewCurrentItemText {displayTextContent} {language} />
+			</div>
 		{:else if isAudio}
 			<ChatAttachmentsPreviewCurrentItemAudio {audioSrc} {currentItem} />
 		{:else if isVideo}

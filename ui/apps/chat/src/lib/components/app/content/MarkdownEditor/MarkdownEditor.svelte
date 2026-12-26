@@ -19,6 +19,7 @@
 		type MarkdownLivePreviewOptions,
 		markdownPlainText
 	} from './markdown-live-preview';
+	import { cssPlaceholder } from './markdown-placeholder';
 	import {
 		defaultKeymap,
 		history,
@@ -38,7 +39,7 @@
 		type Extension,
 		Transaction
 	} from '@codemirror/state';
-	import { keymap, placeholder as placeholderExt } from '@codemirror/view';
+	import { keymap } from '@codemirror/view';
 	import { tags } from '@lezer/highlight';
 	import { DialogCodePreview, DialogMermaidPreview } from '#lib/components/app/index.ts';
 	import { ColorMode } from '#lib/enums/index.ts';
@@ -119,7 +120,7 @@
 
 	function labels(): Extension {
 		return [
-			placeholderExt(placeholder),
+			cssPlaceholder(placeholder),
 			// the content is a textbox with no name of its own otherwise
 			EditorView.contentAttributes.of({ 'aria-label': ariaLabel || placeholder })
 		];
@@ -359,7 +360,12 @@
 		padding: 0;
 	}
 
-	div :global(.cm-placeholder) {
+	/* takes no room in the line, so the caret stays at its start (see markdown-placeholder.ts) */
+	div :global(.cm-line[data-placeholder])::before {
+		content: attr(data-placeholder);
+		float: left;
+		height: 0;
+		pointer-events: none;
 		user-select: none;
 		color: var(--fg-muted);
 		text-shadow: var(--text-shadow-engraved);

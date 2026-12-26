@@ -18,6 +18,8 @@ const SPOKEN: Spoken[] = [
 	{ mark: ' ;', said: 'point[ -]virgule' },
 	{ mark: ' :', said: 'deux[ -]points' },
 	{ mark: '.', said: 'point final' },
+	// alone between two pauses, the word is the mark
+	{ mark: '.', said: '(?<=[.?!…] )point(?=[.]|$)' },
 	{ mark: ',', said: 'virgule' },
 	{ mark: '\n', said: '(?:retour|aller|va|passe) à la ligne|à la ligne|nouvelle ligne' }
 ];

@@ -14,9 +14,11 @@ import { BackgroundTasksService } from '#lib/services/background-tasks.service.t
 import { agenticStore } from '#lib/stores/agentic/index.svelte.ts';
 import { attentionStore } from '#lib/stores/attention.svelte.ts';
 import { chatStore } from '#lib/stores/chat/index.svelte.ts';
+import { conversationSyncStore } from '#lib/stores/conversation-sync.svelte.ts';
 import { conversationsStore } from '#lib/stores/conversations/index.svelte.ts';
 import { settingsStore } from '#lib/stores/settings/index.svelte.ts';
 import type { BackgroundTask } from '#lib/types/index.ts';
+import { sleep } from '#lib/utils/sleep.ts';
 import {
 	formatTaskWake,
 	knowsTaskEnded,
@@ -34,6 +36,9 @@ const TEXT = {
 
 /** A reply split by a steering message ends and starts again at once: that is no end. */
 const SETTLE_MS = 500;
+
+/** Then the message of the device that woke it has come, or else it did not */
+const CLAIMED_ELSEWHERE_MS = 3000;
 
 /** A task the model never wants to hear about: see `notify` of exec_shell_command. */
 const NOTIFY_NEVER = 'none';
@@ -127,8 +132,17 @@ class TaskWakeStore {
 		this.sending = true;
 
 		try {
+			// with the conversation open on several devices, one of them wakes the model
+			if (!(await conversationSyncStore.claimWake(`${task.id}-${task.started_at}`))) {
+				this.woken = conversationId;
+				this.retry = true;
+				await sleep(CLAIMED_ELSEWHERE_MS);
+
+				return;
+			}
+
 			// what the model already knows is read once it is idle: it may have asked meanwhile
-			if (knowsTaskEnded(conversationsStore.activeMessages, task.id)) return;
+			if (knowsTaskEnded(conversationsStore.activeMessages, task)) return;
 
 			const limit = Number(settingsStore.config[SETTINGS_KEYS.TASK_WAKE_MAX]);
 

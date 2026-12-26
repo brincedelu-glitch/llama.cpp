@@ -13,6 +13,7 @@ import {
 	type BrowserSpeechRecognition,
 	browserSpeechRecognition,
 	type BrowserSpeechRecognitionClass,
+	followSpeech,
 	joinSpeech,
 	type LocalSpeechOptions,
 	speechLanguage,
@@ -187,7 +188,11 @@ export function useBrowserDictation(target: DictationTarget) {
 		session.onresult = ({ results }) => {
 			if (id !== run) return;
 
-			current = speechText(results, lang);
+			const heardNow = followSpeech(current, speechText(results, lang));
+
+			if (heardNow.kept) heard.push(heardNow.kept);
+
+			current = heardNow.current;
 			write(joinSpeech([...heard, current], lang));
 		};
 		session.onerror = ({ error }) => {

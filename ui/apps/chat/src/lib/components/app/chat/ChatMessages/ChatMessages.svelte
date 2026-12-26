@@ -120,6 +120,8 @@
 
 	// Refresh messages whenever the active conversation changes
 	$effect(() => {
+		void conversationsStore.syncedChanges;
+
 		if (conversationsStore.activeConversation) {
 			refreshAllMessages();
 		}

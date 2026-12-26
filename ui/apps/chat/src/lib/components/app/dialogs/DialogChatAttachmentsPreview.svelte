@@ -21,8 +21,25 @@
 		uploadedFiles = []
 	}: Props = $props();
 
+	/** What a click leaves open: the file itself and the controls. All the rest is the outside. */
+	const KEEPS_OPEN = 'img, video, audio, button, a, [data-preview-keep]';
+
+	let pressedOutside = false;
+
 	function handleClose() {
 		open = false;
+	}
+
+	const isOutside = (event: Event) =>
+		event.target instanceof Element && !event.target.closest(KEEPS_OPEN);
+
+	function handlePress(event: PointerEvent) {
+		pressedOutside = isOutside(event);
+	}
+
+	// pressed and released outside: a selection that ends there does not count
+	function handleClick(event: MouseEvent) {
+		if (pressedOutside && isOutside(event)) handleClose();
 	}
 
 	$effect(() => {
@@ -70,6 +87,8 @@
 
 		<Dialog.Content
 			class="fixed inset-0 z-1000 flex flex-col pt-safe pb-safe bg-transparent! shadow-none! backdrop-filter-none! outline-none"
+			onclick={handleClick}
+			onpointerdown={handlePress}
 		>
 			<Dialog.Close
 				aria-label="Close"

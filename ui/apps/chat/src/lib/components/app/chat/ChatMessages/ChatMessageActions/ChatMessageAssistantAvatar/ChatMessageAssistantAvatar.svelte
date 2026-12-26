@@ -7,18 +7,30 @@
 	import * as Dialog from '@ggml-org/llama-ui/ui/dialog';
 
 	interface Props {
+		/** A larger one, read when it is opened. */
+		loadFull?: () => Promise<string>;
 		src: string;
 	}
 
-	let { src }: Props = $props();
+	let { loadFull, src }: Props = $props();
 
+	let full = $state('');
 	let open = $state(false);
+
+	function show() {
+		open = true;
+		full = '';
+		loadFull?.().then(
+			(url) => (full = url),
+			() => {}
+		);
+	}
 </script>
 
 <button
 	type="button"
 	class="size-10 shrink-0 cursor-zoom-in overflow-hidden rounded-full"
-	onclick={() => (open = true)}
+	onclick={show}
 	aria-label="Open avatar picture"
 >
 	<img {src} alt="" class="size-full object-cover" />
@@ -30,6 +42,6 @@
 		showCloseButton
 		variant="panel"
 	>
-		<img {src} alt="" class="max-h-[80vh] max-w-full rounded-lg object-contain" />
+		<img src={full || src} alt="" class="max-h-[80vh] max-w-full rounded-lg object-contain" />
 	</Dialog.Content>
 </Dialog.Root>

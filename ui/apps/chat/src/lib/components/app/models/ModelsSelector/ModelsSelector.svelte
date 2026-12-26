@@ -98,7 +98,7 @@
 		'relative max-md:gap-1.5 max-md:text-body-sm',
 		// as a key of the chat form it is as tall and as round as the keys beside it
 		triggerVariant === 'ghost'
-			? 'max-md:h-9 max-md:rounded-full max-md:px-3.5'
+			? 'max-md:h-9 max-md:min-w-0 max-md:shrink max-md:rounded-full max-md:px-3.5'
 			: 'max-md:h-8 max-md:px-2.25'
 	]);
 

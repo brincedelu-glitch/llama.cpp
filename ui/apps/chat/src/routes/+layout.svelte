@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import * as Tooltip from '@ggml-org/llama-ui/ui/tooltip';
+	import Atelier from '#lib/components/app/atelier/Atelier.svelte';
 	import {
 		DialogConfirmation,
 		DialogConfirmToolChange,
@@ -434,6 +435,9 @@
 
 			{@render children?.()}
 		</div>
+
+		<!-- what the model is doing, beside the chat -->
+		<Atelier />
 
 		<!-- frames the slid page as a rounded card; its corners are masked in the sidebar tint -->
 		{#if deviceStore.isMobile}

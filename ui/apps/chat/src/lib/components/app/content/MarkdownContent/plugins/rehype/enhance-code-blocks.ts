@@ -63,8 +63,15 @@ export const rehypeEnhanceCodeBlocks: Plugin<[], Root> = () => {
 			const language = extractLanguage(codeElement);
 			const codeId = generateBlockId('code', 'idxCodeBlock');
 
+			// a block without a language is plain text: named so, it wraps like a "text" fence
+			const className = Array.isArray(codeElement.properties?.className)
+				? codeElement.properties.className
+				: [];
+			const languageClass = `${CODE_BLOCK.LANGUAGE_CLASS_PREFIX}${language}`;
+
 			codeElement.properties = {
 				...codeElement.properties,
+				className: className.includes(languageClass) ? className : [...className, languageClass],
 				[MARKDOWN_DATA_ATTRS.CODE_ID]: codeId
 			};
 

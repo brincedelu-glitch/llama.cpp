@@ -19,6 +19,7 @@ import {
 	SSE_DATA_PREFIX,
 	SSE_DONE_MARKER,
 	SSE_LINE_SEPARATOR,
+	STREAM_DRAW_INTERVAL_MS,
 	STREAM_QUERY_PARAMS,
 	STREAM_RESUME_GONE_STATUSES,
 	STREAM_RESUME_LOCALSTORAGE_KEY_PREFIX,
@@ -50,7 +51,8 @@ import type {
 import { isAbortError } from '#lib/utils/abort.ts';
 import { ApiError } from '#lib/utils/api-fetch.ts';
 import { getAuthHeaders, getJsonHeaders } from '#lib/utils/api-headers.ts';
-import { type ContextMark, formatContextMark } from '#lib/utils/context-mark.ts';
+import { characterRules } from '#lib/utils/character-rules.ts';
+import { formatContextMark } from '#lib/utils/context-mark.ts';
 import { formatAttachmentText } from '#lib/utils/formatters.ts';
 import {
 	audioContentPart,
@@ -58,13 +60,14 @@ import {
 	toolResultMediaParts
 } from '#lib/utils/media-content-parts.ts';
 import { serverUrl } from '#lib/utils/server-config.ts';
+import { StreamBatcher } from '#lib/utils/stream-batcher.ts';
 import { streamIdentity } from '#lib/utils/stream-identity.ts';
 
 /** How stored messages are shaped for the model a request goes to. */
 export interface ApiMessageConversionOptions {
 	/** False when the model has no audio input: voice messages go as their transcript. */
 	audioInput?: boolean;
-	/** False when the model has no vision: the images of tool results stay out. */
+	/** False when the model has no vision: tool result images stay out, the others leave a note. */
 	visionInput?: boolean;
 }
 
@@ -80,13 +83,19 @@ interface ResumableStreamState {
 function streamStorageKey(conversationId: string): string {
 	return STREAM_RESUME_LOCALSTORAGE_KEY_PREFIX + conversationId;
 }
-function withTimeMarker(
-	text: string,
-	timestamp?: number,
-	role?: string,
-	contextMark?: ContextMark
-): string {
-	if (role !== MessageRole.USER || !timestamp) return text;
+/** What a model without vision reads in place of an image. */
+function hiddenImageNote(name: string): string {
+	return `[Image « ${name} » jointe ici, mais ce modèle ne voit pas les images]`;
+}
+
+function withTimeMarker({
+	content: text,
+	contextMark,
+	convId,
+	role,
+	timestamp
+}: DatabaseMessage): string {
+	if (role !== MessageRole.USER || !timestamp || characterRules.isStory(convId)) return text;
 
 	const d = new Date(timestamp);
 	const date = d.toLocaleDateString('fr-FR', {
@@ -226,12 +235,7 @@ export class ChatService {
 
 		if (!message.extra || message.extra.length === 0) {
 			const result: ApiChatMessageData = {
-				content: withTimeMarker(
-					message.content,
-					message.timestamp,
-					message.role,
-					message.contextMark
-				),
+				content: withTimeMarker(message),
 				role: message.role as MessageRole
 			};
 
@@ -282,6 +286,13 @@ export class ChatService {
 		);
 
 		for (const image of imageFiles) {
+			// the server refuses the whole conversation when a model without vision gets an image
+			if (options.visionInput === false) {
+				contentParts.push({ text: hiddenImageNote(image.name), type: ContentPartType.TEXT });
+
+				continue;
+			}
+
 			contentParts.push(
 				await imageContentPart(image, settingsStore.getConfig(SETTINGS_KEYS.MAX_IMAGE_RESOLUTION))
 			);
@@ -312,12 +323,7 @@ export class ChatService {
 
 		if (message.content) {
 			contentParts.push({
-				text: withTimeMarker(
-					message.content,
-					message.timestamp,
-					message.role,
-					message.contextMark
-				),
+				text: withTimeMarker(message),
 				type: ContentPartType.TEXT
 			});
 		}
@@ -347,7 +353,14 @@ export class ChatService {
 		);
 
 		for (const pdfFile of pdfFiles) {
-			if (pdfFile.processedAsImages && pdfFile.images) {
+			if (pdfFile.processedAsImages && pdfFile.images && options.visionInput === false) {
+				contentParts.push({
+					text: pdfFile.content
+						? formatAttachmentText(AttachmentLabel.PDF_FILE, pdfFile.name, pdfFile.content)
+						: hiddenImageNote(pdfFile.name),
+					type: ContentPartType.TEXT
+				});
+			} else if (pdfFile.processedAsImages && pdfFile.images) {
 				for (let i = 0; i < pdfFile.images.length; i++) {
 					contentParts.push({
 						image_url: { url: pdfFile.images[i] },
@@ -589,7 +602,9 @@ export class ChatService {
 			}
 
 			hasOpenToolCallBatch = true;
-
+			batcher.add('tools');
+		};
+		const emitToolCalls = () => {
 			const serializedToolCalls = JSON.stringify(aggregatedToolCalls);
 
 			if (import.meta.env.DEV && import.meta.env.VITE_DEBUG) {
@@ -604,10 +619,22 @@ export class ChatService {
 				onToolCallChunk?.(serializedToolCalls);
 			}
 		};
+		const batcher = new StreamBatcher<ChatMessageTimings>(STREAM_DRAW_INTERVAL_MS, {
+			text: (kind, text) => {
+				if (abortSignal?.aborted) return;
+
+				if (kind === 'content') onChunk?.(text);
+				else onReasoningChunk?.(text);
+			},
+			timings: (timings) => ChatService.notifyTimings(timings, undefined, onTimings),
+			tools: emitToolCalls
+		});
 		const onVisibilityChange = () => {
 			if (typeof document === 'undefined') return;
 
 			if (document.visibilityState === 'hidden') {
+				batcher.flush();
+
 				// the tab is going to the background and the OS may throttle or
 				// drop the socket shortly; persist the freshest resume offset now
 				if (conversationId) ChatService.flushStreamState(conversationId);
@@ -626,6 +653,8 @@ export class ChatService {
 			}
 		};
 		const onPageHide = () => {
+			batcher.flush();
+
 			// a reload or navigation is about to happen; make sure the resume
 			// offset that getStreamState() will read is not a stale throttled one
 			if (conversationId) ChatService.flushStreamState(conversationId);
@@ -733,26 +762,22 @@ export class ChatService {
 								}
 
 								if (timings) {
-									ChatService.notifyTimings(timings, promptProgress, onTimings);
+									if (promptProgress) ChatService.notifyTimings(timings, promptProgress, onTimings);
+									else batcher.addTimings(timings);
+
 									lastTimings = timings;
 								}
 
 								if (content) {
 									finalizeOpenToolCallBatch();
 									aggregatedContent += content;
-
-									if (!abortSignal?.aborted) {
-										onChunk?.(content);
-									}
+									batcher.add('content', content);
 								}
 
 								if (reasoningContent) {
 									finalizeOpenToolCallBatch();
 									fullReasoningContent += reasoningContent;
-
-									if (!abortSignal?.aborted) {
-										onReasoningChunk?.(reasoningContent);
-									}
+									batcher.add('reasoning', reasoningContent);
 								}
 
 								processToolCallDelta(toolCalls);
@@ -769,6 +794,8 @@ export class ChatService {
 
 				// inner reader done, decide whether to try a resume
 				if (abortSignal?.aborted) break;
+
+				batcher.flush();
 
 				if (streamFinished) break;
 
@@ -886,10 +913,13 @@ export class ChatService {
 		} catch (error) {
 			const err = error instanceof Error ? error : new Error('Stream error');
 
+			batcher.flush();
 			onError?.(err);
 
 			throw err;
 		} finally {
+			batcher.clear();
+
 			if (typeof document !== 'undefined') {
 				document.removeEventListener('visibilitychange', onVisibilityChange);
 				window.removeEventListener('pagehide', onPageHide);

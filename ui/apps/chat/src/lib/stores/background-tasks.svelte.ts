@@ -13,16 +13,14 @@
 
 import {
 	BACKGROUND_TASK_DETACH_FAILED,
-	BACKGROUND_TASK_STOP_FAILED,
-	BACKGROUND_TASKS_RETRY_MAX_MS,
-	BACKGROUND_TASKS_RETRY_MS
+	BACKGROUND_TASK_STOP_FAILED
 } from '#lib/constants/index.ts';
 import { BackgroundTasksServerEvent, BackgroundTaskStatus, BuiltInTool } from '#lib/enums/index.ts';
 import { BackgroundTasksService } from '#lib/services/background-tasks.service.ts';
 import { agentMode } from '#lib/stores/agent-mode.svelte.ts';
 import { toolsStore } from '#lib/stores/tools.svelte.ts';
 import type { BackgroundTask, BackgroundTaskLog, BackgroundTasksEvent } from '#lib/types/index.ts';
-import { appendTaskOutput, emptyTaskLog, sleep } from '#lib/utils/index.ts';
+import { appendTaskOutput, emptyTaskLog } from '#lib/utils/index.ts';
 import { untrack } from 'svelte';
 import { toast } from 'svelte-sonner';
 
@@ -146,7 +144,14 @@ class BackgroundTasksStore {
 		const controller = new AbortController();
 
 		// the request reads settings for its headers: none of that is this effect's business
-		untrack(() => void this.follow(conversationId, controller.signal));
+		untrack(
+			() =>
+				void BackgroundTasksService.follow(
+					conversationId,
+					(event) => this.apply(conversationId, event),
+					controller.signal
+				)
+		);
 
 		return () => controller.abort();
 	}
@@ -183,29 +188,6 @@ class BackgroundTasksStore {
 				if (this.open.has(event.id)) void this.read(event.id);
 
 				break;
-		}
-	}
-
-	// Reads the task stream of a conversation, again when it goes away, until it is aborted.
-	private async follow(conversationId: string, signal: AbortSignal): Promise<void> {
-		let delay = BACKGROUND_TASKS_RETRY_MS;
-
-		while (!signal.aborted) {
-			try {
-				for await (const event of BackgroundTasksService.events(conversationId, signal)) {
-					if (signal.aborted) return;
-
-					delay = BACKGROUND_TASKS_RETRY_MS;
-					this.apply(conversationId, event);
-				}
-			} catch {
-				// the server went away: read again below
-			}
-
-			if (signal.aborted) return;
-
-			await sleep(delay);
-			delay = Math.min(delay * 2, BACKGROUND_TASKS_RETRY_MAX_MS);
 		}
 	}
 

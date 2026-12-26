@@ -57,6 +57,8 @@
 							forkedFromConversationId: conversation.forkedFromConversationId,
 							id: conversation.id,
 							lastModified: conversation.lastModified,
+							characterId: conversation.characterId,
+							characterName: conversation.characterName,
 							name: conversation.name,
 							pinned: conversation.pinned
 						}}

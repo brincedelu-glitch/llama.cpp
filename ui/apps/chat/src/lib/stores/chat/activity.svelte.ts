@@ -21,8 +21,14 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 export class ChatActivityStore {
 	/** Convs this browser is piping a stream for (send, attach, resume-wait). */
 	private local = new SvelteSet<string>();
+	/** Convs this browser is piping a stream for, as a list. */
+	localConvs = $derived(Array.from(this.local));
 	/** True while this page pipes a stream for any conversation. */
 	hasLocal = $derived(this.local.size > 0);
+	/** Convs another device is running, each shown here as it goes: see conversationSyncStore. */
+	private elsewhere = new SvelteSet<string>();
+	/** Those convs, as a list. */
+	elsewhereConvs = $derived(Array.from(this.elsewhere));
 	/** Convs the backend reports as having a running session (snapshot sync). */
 	private remote = new SvelteSet<string>();
 	/** Convs with any activity, the union the sidebar spinners render. */
@@ -30,6 +36,8 @@ export class ChatActivityStore {
 		const out = new SvelteSet<string>(this.local);
 
 		for (const id of this.remote) out.add(id);
+
+		for (const id of this.elsewhere) out.add(id);
 
 		return Array.from(out);
 	});
@@ -69,6 +77,10 @@ export class ChatActivityStore {
 		return this.compacting.has(convId);
 	}
 
+	isElsewhere(convId: string): boolean {
+		return this.elsewhere.has(convId);
+	}
+
 	isLocal(convId: string): boolean {
 		return this.local.has(convId);
 	}
@@ -85,6 +97,16 @@ export class ChatActivityStore {
 	localEnded(convId: string): void {
 		this.local.delete(convId);
 		this.remote.delete(convId);
+	}
+
+	/** Another device started, or ended, a run of the conv. */
+	setElsewhere(convId: string, running: boolean): void {
+		if (running) {
+			this.elsewhere.add(convId);
+		} else {
+			this.elsewhere.delete(convId);
+			this.remote.delete(convId);
+		}
 	}
 
 	/** A compaction summary started for the conv. */

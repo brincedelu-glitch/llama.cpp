@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ChatFilesDialog from '../ChatFiles/ChatFilesDialog.svelte';
 	import {
 		DialogChatAttachmentsPreview,
 		DialogChatError,
@@ -48,6 +49,8 @@
 	open={Boolean(activeErrorDialog)}
 	type={activeErrorDialog?.type ?? ErrorDialogType.SERVER}
 />
+
+<ChatFilesDialog />
 
 <!-- the conversation's media as one slideshow, opened from any thumbnail in the chat -->
 <DialogChatAttachmentsPreview

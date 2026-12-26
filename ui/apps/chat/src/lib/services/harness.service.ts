@@ -1,0 +1,94 @@
+/**
+ * HarnessService - What the harness that serves the page adds to llama-server's API: the PC's
+ * state, its programs, and a conversation's mission. No state; the page may well have no harness.
+ */
+
+import { apiFetch } from '#lib/utils/api-fetch.ts';
+
+export interface MachineCard {
+	charge: number | null;
+	memoire: number | null;
+	memoireTotale: number | null;
+	mhz: number | null;
+	mhzMemoire: number | null;
+	nom: string;
+	numero: number;
+	temperature: number | null;
+	ventilateur: number | null;
+	watts: number | null;
+	wattsMax: number | null;
+}
+
+export interface MachineState {
+	cartes: MachineCard[];
+	disques: { chemin: string; libre: number; total: number }[];
+	erreur?: string;
+	memoire: { totale: number; utilisee: number };
+	processeur: { charge: number | null; nom: string };
+}
+
+export interface MachineProgram {
+	charge: number | null;
+	/** MiB */
+	memoire: number;
+	nom: string;
+	processus: { debut: string; pid: number }[];
+	/** Windows or the harness needs it: it can't be closed from here. */
+	protege: boolean;
+	role: string;
+	titres: string[];
+	/** MiB of video memory, by card number */
+	video: Record<string, number>;
+}
+
+export interface MissionPoint {
+	fait: boolean;
+	note?: string;
+	numero: number;
+	texte: string;
+}
+
+export interface Mission {
+	carnet: string;
+	liste: MissionPoint[];
+	mission: string;
+	/** All of it as the model reads it; empty when there is nothing. */
+	texte: string;
+}
+
+const missionPath = (conversationId: string) =>
+	`/harnais/mission?conversation=${encodeURIComponent(conversationId)}`;
+
+export class HarnessService {
+	static closeProgram(
+		{ nom, processus }: MachineProgram,
+		forcer: boolean
+	): Promise<{ insister?: boolean; message: string }> {
+		return apiFetch('/harnais/fermer', {
+			body: JSON.stringify({ forcer, nom, processus }),
+			method: 'POST'
+		});
+	}
+
+	static machine(): Promise<MachineState> {
+		return apiFetch<MachineState>('/harnais/etat', { authOnly: true });
+	}
+
+	static mission(conversationId: string): Promise<Mission> {
+		return apiFetch<Mission>(missionPath(conversationId), { authOnly: true });
+	}
+
+	static programs(): Promise<MachineProgram[]> {
+		return apiFetch<MachineProgram[]>('/harnais/applications', { authOnly: true });
+	}
+
+	static saveMission(
+		conversationId: string,
+		change: { fait?: boolean; mission?: string; numero?: number }
+	): Promise<Mission> {
+		return apiFetch<Mission>(missionPath(conversationId), {
+			body: JSON.stringify(change),
+			method: 'POST'
+		});
+	}
+}
