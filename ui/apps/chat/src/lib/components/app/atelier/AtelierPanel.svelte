@@ -2,6 +2,7 @@
 	// What the model is doing and has done in this conversation, and the PC it does it on.
 	import AtelierMachine from './AtelierMachine.svelte';
 	import AtelierMission from './AtelierMission.svelte';
+	import AtelierPlace from './AtelierPlace.svelte';
 	import { Button } from '@ggml-org/llama-ui/ui/button';
 	import { Check, CircleDashed, LoaderCircle } from '@lucide/svelte';
 	import { agenticStore, backgroundTasksStore, chatStore, conversationsStore } from '#lib/stores/index.ts';
@@ -63,6 +64,8 @@
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col gap-4 text-foreground">
+	<AtelierPlace />
+
 	<AtelierMachine />
 
 	<AtelierMission />

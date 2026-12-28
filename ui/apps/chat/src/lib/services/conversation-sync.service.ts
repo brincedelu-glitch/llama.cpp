@@ -68,6 +68,7 @@ export type SyncEvent =
 	| { conversation: string; genre: 'fini'; perdu?: boolean }
 	| { attend: boolean; conversation: string; genre: 'travail'; message?: LivePieces }
 	| { genre: 'la ?' }
+	| { genre: 'bulle' }
 	| { genre: 'personnages' }
 	| { genre: 'rev'; rev: number };
 

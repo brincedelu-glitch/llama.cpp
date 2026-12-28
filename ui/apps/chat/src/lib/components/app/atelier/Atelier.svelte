@@ -15,6 +15,7 @@
 	import { agentMode } from '#lib/stores/agent-mode.svelte.ts';
 	import { atelierStore as store } from '#lib/stores/atelier.svelte.ts';
 	import { charactersStore } from '#lib/stores/characters.svelte.ts';
+	import { placeStore } from '#lib/stores/place.svelte.ts';
 	import { deviceStore, uiStore } from '#lib/stores/index.ts';
 	import { page } from '$app/state';
 
@@ -29,6 +30,13 @@
 				? 'atelier'
 				: null
 	);
+
+	// the key turns amber while the PC is open to her, so that it is never forgotten open
+	const atelierLabel = $derived(placeStore.isPcOpen ? "l'atelier (PC libre)" : "l'atelier");
+
+	$effect(() => {
+		if (hasAtelier) return placeStore.watch();
+	});
 
 	function toggleAtelier() {
 		if (opened !== 'atelier' && charactersStore.isOpen) {
@@ -55,10 +63,15 @@
 
 	{#if hasAtelier}
 		<ActionIcon
-			class={opened === 'atelier' ? 'bg-muted text-foreground' : ''}
+			class={[
+				opened === 'atelier' && 'bg-muted text-foreground',
+				placeStore.isPcOpen && 'text-amber-500!'
+			]
+				.filter(Boolean)
+				.join(' ')}
 			icon={Hammer}
 			onclick={toggleAtelier}
-			tooltip={opened === 'atelier' ? "Fermer l'atelier" : "Ouvrir l'atelier"}
+			tooltip={`${opened === 'atelier' ? 'Fermer' : 'Ouvrir'} ${atelierLabel}`}
 		/>
 	{/if}
 {/snippet}
@@ -74,7 +87,7 @@
 
 			{#if hasAtelier}
 				<GlassKey label="Atelier" onclick={() => (store.isDrawerOpen = true)}>
-					<Hammer class="size-5" />
+					<Hammer class={placeStore.isPcOpen ? 'size-5 text-amber-500' : 'size-5'} />
 				</GlassKey>
 			{/if}
 		</div>

@@ -5,6 +5,7 @@
  * same `tools` point as MCP's.
  */
 
+import type { Place } from '#lib/services/harness.service.ts';
 import type { ServerToolType, ToolSource } from '#lib/enums/index.ts';
 import type { OpenAIToolDefinition, ToolExecutionResult } from '#lib/types/index.ts';
 import type { Component } from 'svelte';
@@ -38,6 +39,8 @@ export interface ToolProviderContext {
 	conversationId: string;
 	/** The model the flow runs with. */
 	model: string;
+	/** Where the harness was running tools when this call was allowed; undefined without a harness. */
+	place?: Place;
 	signal?: AbortSignal;
 	/**
 	 * Show the output so far of a tool that streams, each call replacing the last. Not given

@@ -7,6 +7,12 @@ export const HEADERS = {
 	/** Content-Type HTTP header name */
 	CONTENT_TYPE: 'Content-Type',
 
+	/**
+	 * Header telling the harness where a tool call may run: the place the model's call was allowed
+	 * for, or `page` when the page itself reads the PC for the user
+	 */
+	X_BULLE_HEADER: 'x-bulle',
+
 	/** Header carrying the stream-session identity (conversation id, optionally with a model suffix) */
 	X_CONVERSATION_ID_HEADER: 'X-Conversation-Id',
 

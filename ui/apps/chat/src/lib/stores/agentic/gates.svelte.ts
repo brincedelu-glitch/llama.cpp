@@ -7,7 +7,13 @@
  * resolvePermission/resolveContinue. Owned by agenticStore, no host coupling.
  */
 
-import { ToolPermissionDecision, ToolPermissionMode, ToolSource } from '#lib/enums/index.ts';
+import {
+	BuiltInTool,
+	ToolPermissionDecision,
+	ToolPermissionMode,
+	ToolSource
+} from '#lib/enums/index.ts';
+import type { Place } from '#lib/services/harness.service.ts';
 // direct imports between stores, not via the barrel, to avoid circular deps
 import { conversationsStore } from '#lib/stores/conversations/index.svelte.ts';
 import { permissionsStore } from '#lib/stores/permissions.svelte.ts';
@@ -135,7 +141,8 @@ export class AgenticGates {
 		toolName: string,
 		serverLabel: string,
 		toolCallId: string,
-		signal?: AbortSignal
+		signal?: AbortSignal,
+		place?: Place
 	): Promise<ToolPermissionDecision> {
 		const permissionKey = toolsStore.getPermissionKey(toolName);
 		// the run's own conversation decides, not the one on screen: a run goes on in the background
@@ -148,7 +155,14 @@ export class AgenticGates {
 			toolName === SEND_FILE_TOOL &&
 			toolsStore.getToolSource(toolName) === ToolSource.SERVER;
 
-		if (isSendingFile || permissionsStore.runsWithoutAsking(permissionKey, mode)) {
+		// in its own Linux a mistake breaks nothing of the user's: only "always ask" asks there
+		const isInBubble =
+			place === 'bulle' &&
+			mode !== ToolPermissionMode.ASK &&
+			(toolsStore.getToolSource(toolName) === ToolSource.SERVER ||
+				toolName === BuiltInTool.BROWSER_READ_MEDIA);
+
+		if (isInBubble || isSendingFile || permissionsStore.runsWithoutAsking(permissionKey, mode)) {
 			return ToolPermissionDecision.ONCE;
 		}
 

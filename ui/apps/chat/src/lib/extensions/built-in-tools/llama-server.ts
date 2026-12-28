@@ -19,7 +19,7 @@ import type { ToolExecutionResult } from '#lib/types/index.ts';
 async function streamShellCommand(
 	callId: string,
 	args: Record<string, unknown>,
-	{ conversationId, signal }: ToolProviderContext,
+	{ conversationId, place, signal }: ToolProviderContext,
 	update: (content: string) => void
 ): Promise<ToolExecutionResult> {
 	const cwd = conversationCwd(conversationId);
@@ -36,7 +36,8 @@ async function streamShellCommand(
 			args,
 			signal,
 			cwd,
-			conversationId
+			conversationId,
+			place
 		)) {
 			if (ev.execId !== undefined) backgroundTasksStore.attach(conversationId, callId, ev.execId);
 
@@ -77,7 +78,8 @@ export const llamaServerToolProvider: ToolProvider = {
 			args,
 			context.signal,
 			conversationCwd(context.conversationId),
-			context.conversationId
+			context.conversationId,
+			context.place
 		);
 	},
 

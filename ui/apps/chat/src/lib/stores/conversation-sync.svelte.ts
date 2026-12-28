@@ -8,6 +8,7 @@
  */
 
 import { charactersStore } from './characters.svelte';
+import { placeStore } from '#lib/stores/place.svelte.ts';
 import { SETTINGS_KEYS } from '#lib/constants/index.ts';
 import { MessageRole } from '#lib/enums/index.ts';
 import {
@@ -481,6 +482,10 @@ class ConversationSyncStore {
 				break;
 			case 'la ?':
 				void this.tell();
+
+				break;
+			case 'bulle':
+				void placeStore.read();
 
 				break;
 			case 'personnages':

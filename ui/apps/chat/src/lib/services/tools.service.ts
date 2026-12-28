@@ -7,6 +7,7 @@
 
 import { API_TOOLS, HEADERS, HOME_TILDE, SEARCH } from '#lib/constants/index.ts';
 import { BuiltInTool, GlobSearchType, ToolResponseField } from '#lib/enums/index.ts';
+import type { Place } from '#lib/services/harness.service.ts';
 import type { GlobEntry, ServerToolInfo, ToolExecutionResult } from '#lib/types/index.ts';
 import { getJsonHeaders } from '#lib/utils/api-headers.ts';
 import { apiFetch, buildCaseInsensitiveGlob, joinPath, lastPathSegment } from '#lib/utils/index.ts';
@@ -29,11 +30,12 @@ export class ToolsService {
 		params: Record<string, unknown>,
 		signal?: AbortSignal,
 		cwd?: string,
-		conversationId?: string
+		conversationId?: string,
+		place?: Place
 	): Promise<ToolExecutionResult> {
 		const result = await apiFetch<Record<string, unknown>>(API_TOOLS.EXECUTE, {
 			body: JSON.stringify({ params, tool: toolName }),
-			headers: toolHeaders(cwd, conversationId),
+			headers: toolHeaders(cwd, conversationId, place),
 			method: 'POST',
 			signal
 		});
@@ -56,15 +58,20 @@ export class ToolsService {
 	 *
 	 * @param respType - sent as the x-resp-type request header. Only read_file
 	 * honors it, with `base64` to get the raw bytes instead of decoded text.
+	 * @param place - where a call of the model runs; `page`, the default, is the page reading the
+	 * PC for the user: a folder picker, a file to attach.
 	 */
 	static async executeToolRaw(
 		toolName: string,
 		params: Record<string, unknown>,
 		signal?: AbortSignal,
 		cwd?: string,
-		respType?: string
+		respType?: string,
+		place: Place | 'page' | undefined = 'page'
 	): Promise<Record<string, unknown>> {
 		const headers: Record<string, string> = {};
+
+		if (place) headers[HEADERS.X_BULLE_HEADER] = place;
 
 		if (cwd) headers[HEADERS.X_TOOL_CWD_HEADER] = cwd;
 
@@ -136,9 +143,10 @@ export class ToolsService {
 		params: Record<string, unknown>,
 		signal?: AbortSignal,
 		cwd?: string,
-		conversationId?: string
+		conversationId?: string,
+		place?: Place
 	): AsyncGenerator<ToolStreamEvent> {
-		const headers = { ...getJsonHeaders(), ...toolHeaders(cwd, conversationId) };
+		const headers = { ...getJsonHeaders(), ...toolHeaders(cwd, conversationId, place) };
 		const response = await fetch(serverUrl(API_TOOLS.EXECUTE), {
 			body: JSON.stringify({ params, stream: true, tool: toolName }),
 			headers,
@@ -201,8 +209,14 @@ interface ToolServerEvent {
 }
 
 /** The headers that tell the server where a tool call runs and which conversation it is for */
-function toolHeaders(cwd?: string, conversationId?: string): Record<string, string> {
+function toolHeaders(
+	cwd?: string,
+	conversationId?: string,
+	place?: Place
+): Record<string, string> {
 	const headers: Record<string, string> = {};
+
+	if (place) headers[HEADERS.X_BULLE_HEADER] = place;
 
 	if (cwd) headers[HEADERS.X_TOOL_CWD_HEADER] = cwd;
 

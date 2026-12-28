@@ -18,6 +18,7 @@ import {
 	RESP_TYPE_BASE64
 } from '#lib/constants/index.ts';
 import { BuiltInTool, ToolResponseField } from '#lib/enums/index.ts';
+import type { Place } from '#lib/services/harness.service.ts';
 import type { ToolExecutionResult } from '#lib/types/index.ts';
 
 /** Modalities of the model the tool call runs for. */
@@ -54,7 +55,8 @@ export class ReadMediaService {
 		params: Record<string, unknown>,
 		capabilities: ReadMediaCapabilities,
 		signal?: AbortSignal,
-		cwd?: string
+		cwd?: string,
+		place?: Place
 	): Promise<ToolExecutionResult> {
 		const path = typeof params.path === 'string' ? params.path : '';
 
@@ -93,7 +95,9 @@ export class ReadMediaService {
 			{ path },
 			signal,
 			cwd,
-			RESP_TYPE_BASE64
+			RESP_TYPE_BASE64,
+			// never read as the page itself: a call of the model stays in its own Linux when in doubt
+			place ?? 'bulle'
 		);
 
 		if (ToolResponseField.ERROR in raw) {

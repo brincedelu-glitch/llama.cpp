@@ -46,10 +46,12 @@ import {
 	ToolCallType
 } from '#lib/enums/index.ts';
 import { extensions } from '#lib/extensions/index.ts';
+import type { Place } from '#lib/services/harness.service.ts';
 import { ChatService } from '#lib/services/index.ts';
 // direct imports between stores, not via the barrel, to avoid circular deps
 import { AgenticGates } from '#lib/stores/agentic/gates.svelte.ts';
 import { conversationsStore } from '#lib/stores/conversations/index.svelte.ts';
+import { placeStore } from '#lib/stores/place.svelte.ts';
 import { modelsStore } from '#lib/stores/models/index.svelte.ts';
 import { settingsStore } from '#lib/stores/settings/index.svelte.ts';
 import { toolsStore } from '#lib/stores/tools.svelte.ts';
@@ -415,9 +417,10 @@ class AgenticStore {
 		context: ToolContext;
 		conversationId: string;
 		effectiveModel: string;
+		place?: Place;
 		toolCall: ToolCall;
 	}): Promise<ToolExecutionResult> {
-		const { callbacks, context, conversationId, effectiveModel, toolCall } = params;
+		const { callbacks, context, conversationId, effectiveModel, place, toolCall } = params;
 		const toolName = toolCall.function.name;
 		const source = toolsStore.getToolSource(toolName);
 		const provider = source ? toolsStore.providerFor(source) : undefined;
@@ -434,6 +437,7 @@ class AgenticStore {
 			{
 				conversationId,
 				model: effectiveModel,
+				place,
 				signal: context.signal,
 				update: showsLiveOutput ? (content) => context.update(content) : undefined
 			}
@@ -681,14 +685,20 @@ class AgenticStore {
 		const { callbacks, context, conversationId, effectiveModel, toolCall } = params;
 		const toolName = toolCall.function.name;
 		const serverLabel = toolsStore.getToolServerLabel(toolName);
+		// where the user lets tools work right now; the call keeps it, whatever the switch does next
+		const place = await placeStore.read();
 		// Ask for permission before executing the tool
-		const permission = await this.gates.requestPermission(
-			conversationId,
-			toolName,
-			serverLabel,
-			toolCall.id,
-			context.signal
-		);
+		const permission =
+			place === 'eteint'
+				? null
+				: await this.gates.requestPermission(
+						conversationId,
+						toolName,
+						serverLabel,
+						toolCall.id,
+						context.signal,
+						place
+					);
 
 		// Yield to allow Svelte to flush the UI update (hide permission dialog)
 		await new Promise((r) => setTimeout(r, 0));
@@ -706,13 +716,19 @@ class AgenticStore {
 
 		try {
 			execution =
-				permission === ToolPermissionDecision.DENY
+				permission === null
+					? {
+							content: 'The user turned your tools off: answer without them.',
+							isError: true
+						}
+					: permission === ToolPermissionDecision.DENY
 					? { content: 'Tool execution was denied by the user.', isError: true }
 					: await this.dispatchTool({
 							callbacks,
 							context,
 							conversationId,
 							effectiveModel,
+							place,
 							toolCall
 						});
 		} catch (error) {

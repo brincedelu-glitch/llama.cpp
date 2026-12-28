@@ -70,7 +70,7 @@ export const browserToolProvider: ToolProvider = {
 	enabled: () => agentMode.fromServer || settingsStore.config[SETTINGS_KEYS.ENABLE_MCP] !== false,
 	entries: () => definitions().map((definition) => ({ definition })),
 
-	async execute(call, { conversationId, model, signal }) {
+	async execute(call, { conversationId, model, place, signal }) {
 		const args = parseToolArguments(call.arguments);
 
 		switch (call.name) {
@@ -88,7 +88,8 @@ export const browserToolProvider: ToolProvider = {
 						vision: modelsStore.props.modelSupportsVision(model)
 					},
 					signal,
-					conversationCwd(conversationId)
+					conversationCwd(conversationId),
+					place
 				);
 			default:
 				return SandboxService.executeTool(call.name, args, signal);

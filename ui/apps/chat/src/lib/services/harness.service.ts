@@ -43,6 +43,20 @@ export interface MachineProgram {
 	video: Record<string, number>;
 }
 
+/** Where the model's tools work: its own Linux, the PC, or nowhere. */
+export type Place = 'bulle' | 'eteint' | 'pc';
+
+export interface PlaceState {
+	/** The folder shared with the model's Linux, as Windows names it. */
+	atelier: string;
+	/** Why its Linux does not open; empty when it does. */
+	erreur: string;
+	/** When the PC closes by itself, in ms; null when it does not. */
+	fin: number | null;
+	mode: Place;
+	reveillee: boolean;
+}
+
 export interface MissionPoint {
 	fait: boolean;
 	note?: string;
@@ -78,6 +92,17 @@ export class HarnessService {
 
 	static mission(conversationId: string): Promise<Mission> {
 		return apiFetch<Mission>(missionPath(conversationId), { authOnly: true });
+	}
+
+	static place(): Promise<PlaceState> {
+		return apiFetch<PlaceState>('/harnais/bulle', { authOnly: true });
+	}
+
+	static setPlace(mode: Place, minutes: number | null): Promise<PlaceState> {
+		return apiFetch<PlaceState>('/harnais/bulle', {
+			body: JSON.stringify({ minutes, mode }),
+			method: 'POST'
+		});
 	}
 
 	static programs(): Promise<MachineProgram[]> {
