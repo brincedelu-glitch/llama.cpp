@@ -9,6 +9,11 @@
 	background while the earlier ones are playing, so a long message starts speaking in
 	about half a second instead of waiting for the whole text.
 -->
+<script lang="ts" module>
+	/** Stops what is being read, wherever its button is: one voice at a time. */
+	let hush: (() => void) | null = null;
+</script>
+
 <script lang="ts">
 	import { ActionIcon } from '#lib/components/app/index.ts';
 	import { SETTINGS_KEYS } from '#lib/constants/index.ts';
@@ -20,10 +25,12 @@
 	import { toast } from 'svelte-sonner';
 
 	interface Props {
+		/** What the button is called while it is silent. */
+		label?: string;
 		text: string;
 	}
 
-	let { text }: Props = $props();
+	let { label = 'Read aloud', text }: Props = $props();
 
 	let isSpeaking = $state(false);
 	let isPaused = $state(false);
@@ -425,6 +432,10 @@
 			return;
 		}
 
+		if (hush !== reset) hush?.();
+
+		hush = reset;
+
 		if (engine === 'supertonic') void speakWithSupertonic();
 		else speakWithBrowser();
 	}
@@ -434,5 +445,5 @@
 	class="size-6 text-muted-foreground hover:text-foreground"
 	icon={isLoading ? Loader2 : isPaused ? Play : isSpeaking ? Pause : Volume2}
 	onclick={toggle}
-	tooltip={isLoading ? 'Cancel' : isPaused ? 'Resume' : isSpeaking ? 'Pause' : 'Read aloud'}
+	tooltip={isLoading ? 'Cancel' : isPaused ? 'Resume' : isSpeaking ? 'Pause' : label}
 />

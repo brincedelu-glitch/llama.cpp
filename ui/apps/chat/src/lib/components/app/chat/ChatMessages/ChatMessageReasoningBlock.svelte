@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ChatMessageTts from './ChatMessageActions/ChatMessageTts/ChatMessageTts.svelte';
 	import { ChevronUp } from '@lucide/svelte';
 	import { CollapsibleContentBlock, MarkdownContent } from '#lib/components/app/index.ts';
 	import { REASONING_SCROLL_AT_BOTTOM_THRESHOLD_PX, SETTINGS_KEYS } from '#lib/constants/index.ts';
@@ -92,18 +93,18 @@
 	}
 
 	function handleScrollEvent() {
-	if (!scrollEl) return;
+		if (!scrollEl) return;
 
-	const isScrollingUp = scrollEl.scrollTop < lastScrollTop;
+		const isScrollingUp = scrollEl.scrollTop < lastScrollTop;
 
-	if (isScrollingUp) {
-		userScrolledUp = true;
-	} else if (isAtBottom()) {
-		userScrolledUp = false;
+		if (isScrollingUp) {
+			userScrolledUp = true;
+		} else if (isAtBottom()) {
+			userScrolledUp = false;
+		}
+
+		lastScrollTop = scrollEl.scrollTop;
 	}
-
-	lastScrollTop = scrollEl.scrollTop;
-}
 
 	$effect(() => {
 		void section.content;
@@ -138,45 +139,51 @@
 	});
 </script>
 
-<div bind:this={blockEl}>
-<CollapsibleContentBlock
-	class="my-2"
-	{onToggle}
-	{open}
-	pinnedChevron
-	{shimmerTitle}
-	{subtitle}
-	{title}
->
-	<div
-	    bind:this={scrollEl}
-	    class={['reasoning-content wrap-anywhere', !fullHeightBlocks && 'is-clamped']}
-	    onscroll={handleScrollEvent}
->
-		{#if currentConfig.renderThinkingAsMarkdown}
-			<MarkdownContent {attachments} class="text-muted-foreground" content={section.content} />
-		{:else}
-			<div
-				class="text-body-sm leading-relaxed wrap-break-word whitespace-pre-wrap text-muted-foreground"
-			>
-				{section.content}
-			</div>
-		{/if}
-	</div>
-
-	{#if onToggle}
-		<button
-			aria-label="Replier le raisonnement"
-			class="mt-1 flex w-full cursor-pointer items-center justify-center rounded-md py-1 text-muted-foreground/60 hover:bg-muted/50 hover:text-foreground"
-			data-slot="reasoning-fold"
-			onclick={handleFold}
-			title="Replier"
-			type="button"
-		>
-			<ChevronUp class="size-4" />
-		</button>
+<div bind:this={blockEl} class="relative">
+	<!-- outside the header, which is a button of its own; the reply has its voice under it -->
+	{#if section.content.trim() && !(isPending && isStreaming)}
+		<div class="absolute top-0 right-0 z-10 flex h-7 items-center" data-slot="reasoning-tts">
+			<ChatMessageTts label="Read the reasoning aloud" text={section.content} />
+		</div>
 	{/if}
-</CollapsibleContentBlock>
+	<CollapsibleContentBlock
+		class="my-2"
+		{onToggle}
+		{open}
+		pinnedChevron
+		{shimmerTitle}
+		{subtitle}
+		{title}
+	>
+		<div
+			bind:this={scrollEl}
+			class={['reasoning-content wrap-anywhere', !fullHeightBlocks && 'is-clamped']}
+			onscroll={handleScrollEvent}
+		>
+			{#if currentConfig.renderThinkingAsMarkdown}
+				<MarkdownContent {attachments} class="text-muted-foreground" content={section.content} />
+			{:else}
+				<div
+					class="text-body-sm leading-relaxed wrap-break-word whitespace-pre-wrap text-muted-foreground"
+				>
+					{section.content}
+				</div>
+			{/if}
+		</div>
+
+		{#if onToggle}
+			<button
+				aria-label="Replier le raisonnement"
+				class="mt-1 flex w-full cursor-pointer items-center justify-center rounded-md py-1 text-muted-foreground/60 hover:bg-muted/50 hover:text-foreground"
+				data-slot="reasoning-fold"
+				onclick={handleFold}
+				title="Replier"
+				type="button"
+			>
+				<ChevronUp class="size-4" />
+			</button>
+		{/if}
+	</CollapsibleContentBlock>
 </div>
 
 <style>

@@ -10,7 +10,7 @@
 	import { toast } from 'svelte-sonner';
 
 	const START =
-		'Voici ta mission. Elle est aussi sur le disque, avec ta liste et ton carnet : relis-les avec l’outil « mission » quand tu as un doute. Si le travail a plusieurs étapes, commence par les mettre dans ta liste, puis coche chacune quand elle est vraiment faite.';
+		'Voici ta mission. Elle est aussi sur le disque, avec ta liste et ton carnet : relis-les avec l’outil « mission » quand tu as un doute. Si le travail a plusieurs étapes, ouvre d’abord ta fiche « mener-un-projet », si tu l’as, puis commence par les mettre dans ta liste, puis coche chacune quand elle est vraiment faite.';
 
 	let text = $state('');
 	/** The question on screen: keep the old list for a new mission, or erase everything. */
