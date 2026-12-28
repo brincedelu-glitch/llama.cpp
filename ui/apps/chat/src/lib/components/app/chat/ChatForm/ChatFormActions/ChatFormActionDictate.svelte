@@ -18,6 +18,7 @@
 	const label = $derived(isActive ? 'Stop dictation' : 'Dictate');
 </script>
 
+<!-- The press leaves the focus in the message: taking it would close a phone's keyboard -->
 <Tooltip.Root>
 	<Tooltip.Trigger>
 		<Button
@@ -29,6 +30,7 @@
 			data-slot="dictate"
 			{disabled}
 			onclick={onClick}
+			onmousedown={(event) => event.preventDefault()}
 			type="button"
 			variant={isActive ? 'ghost' : 'tertiary'}
 		>
