@@ -54,6 +54,8 @@ const GLIDE_DONE_PX = 0.5;
 const LANDING_RELEASE_MAX_MS = 5000;
 /** After `releaseLanding`, the page counts as settled once it has not grown for this long. */
 const LANDING_RELEASE_FRAME_MS = 16;
+/** How long the place a reader comes back to is held, while the page settles. */
+const RETURN_HOLD_MS = 700;
 const GLIDE_CANCEL_EVENTS = ['wheel', 'touchstart', 'keydown'] as const;
 const GLIDE_SCROLL_KEYS: readonly string[] = [
 	' ',
@@ -306,6 +308,58 @@ export class StickToBottom {
 		this.landingSettling = true;
 		this.landingHeight = el.scrollHeight;
 		this.armLandingRelease(LANDING_RELEASE_FRAME_MS);
+	}
+
+	/** The first landing in a conversation: its rows, or the scroller itself, may come a moment later. */
+	landAtBottom(): void {
+		const until = performance.now() + GLIDE_MAX_MS;
+		const step = () => {
+			this.scrollToBottom();
+
+			const el = this.container;
+			const landed = el && (el.scrollTop > 0 || el.scrollHeight <= el.clientHeight);
+
+			if (!landed && performance.now() < until) requestAnimationFrame(step);
+		};
+
+		step();
+	}
+
+	/**
+	 * Puts the reader back at a place, away from the end. The page grows as its rows render, and
+	 * the browser restores a scroll of its own: the place is held for a moment, until the reader
+	 * takes over.
+	 */
+	returnTo(top: number): void {
+		const until = performance.now() + RETURN_HOLD_MS;
+		const input = new AbortController();
+
+		for (const type of GLIDE_CANCEL_EVENTS)
+			window.addEventListener(type, () => input.abort(), { passive: true, signal: input.signal });
+
+		const step = () => {
+			if (input.signal.aborted) return;
+
+			if (performance.now() > until) return input.abort();
+
+			const el = this.container;
+
+			if (el) {
+				this.stopGlide();
+				this.clearLanding();
+				this.stick = false;
+				this.syncAnchor();
+
+				if (Math.abs(el.scrollTop - top) > 1) el.scrollTo({ top });
+
+				this.lastScrollHeight = el.scrollHeight;
+				this.lastScrollTop = el.scrollTop;
+			}
+
+			requestAnimationFrame(step);
+		};
+
+		step();
 	}
 
 	scrollToBottom(behavior: ScrollBehavior = 'auto'): void {

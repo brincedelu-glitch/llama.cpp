@@ -108,7 +108,7 @@
 			<p class="truncate text-caption text-muted-foreground">
 				{STATES[agent.etat]}, {Math.round(agent.jetons / 1000)}k sur {Math.round(
 					agent.jetonsMax / 1000
-				)}k de mémoire
+				)}k de mémoire{agent.vitesse ? `, ${agent.vitesse.toFixed(0)} t/s` : ''}
 			</p>
 		</div>
 

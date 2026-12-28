@@ -8,9 +8,9 @@ import {
 import { ROUTES } from './routes.constants';
 import { UI_DATA_ATTRS as LIB_UI_DATA_ATTRS } from '@ggml-org/llama-ui/constants';
 import Plus from '@lucide/svelte/icons/plus';
+import Power from '@lucide/svelte/icons/power';
 import Search from '@lucide/svelte/icons/search';
 import Settings from '@lucide/svelte/icons/settings';
-import McpLogo from '#lib/components/app/misc/McpLogo.svelte';
 import { SidebarAction, TitlebarLayout, ToolSource } from '#lib/enums/index.ts';
 import type { DesktopIconStripItem } from '#lib/types/index.ts';
 
@@ -219,8 +219,8 @@ export const MAX_HEIGHT_CODE_BLOCK = '22rem';
 
 /**
  * The sidebar's actions, all at its top: a new chat and a search, then the app around the chats -
- * the models, the MCP servers while Enable MCP is on, and the settings, each waiting behind its
- * own setting.
+ * the models, the keeper of the server where there is one, and the settings, each waiting behind
+ * its own setting. The MCP servers open from the settings.
  */
 export const SIDEBAR_ACTIONS_ITEMS: DesktopIconStripItem[] = [
 	{
@@ -237,11 +237,7 @@ export const SIDEBAR_ACTIONS_ITEMS: DesktopIconStripItem[] = [
 		keys: SHORTCUT_MODELS,
 		tooltip: 'Models'
 	},
-	{
-		action: SidebarAction.MCP_SERVERS,
-		icon: McpLogo,
-		tooltip: 'MCP'
-	},
+	{ action: SidebarAction.GARDIEN, icon: Power, tooltip: 'Le gardien' },
 	{
 		action: SidebarAction.SETTINGS,
 		activeRouteId: ROUTES.SETTINGS,

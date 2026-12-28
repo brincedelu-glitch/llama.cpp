@@ -46,6 +46,12 @@ class AgentsStore {
 		this.opened = null;
 	}
 
+	/** Forgets those that have ended. */
+	async empty(): Promise<void> {
+		await HarnessService.emptyAgents(this.conversation);
+		await this.read();
+	}
+
 	follow(conversation: string): void {
 		if (conversation !== this.conversation) {
 			this.conversation = conversation;

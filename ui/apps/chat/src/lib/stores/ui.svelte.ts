@@ -18,6 +18,7 @@ import {
 } from '#lib/constants/index.ts';
 import { SidebarAction, ToolSource } from '#lib/enums/index.ts';
 import { deviceStore } from '#lib/stores/device.svelte.ts';
+import { gardienStore } from '#lib/stores/gardien.svelte.ts';
 import { isHuggingFaceHubOn } from '#lib/stores/huggingface.svelte.ts';
 import { settingsStore } from '#lib/stores/settings/index.svelte.ts';
 import { toolsStore } from '#lib/stores/tools.svelte.ts';
@@ -214,6 +215,8 @@ class UiStore {
 	/** Whether a sidebar action shows: Models waits behind its setting. */
 	isSidebarActionShown(action: SidebarAction | undefined): boolean {
 		if (action === SidebarAction.MANAGE_MODELS) return this.isModelsManagerShown;
+
+		if (action === SidebarAction.GARDIEN) return gardienStore.isThere;
 
 		// the MCP servers wait behind Enable MCP, on any llama-server
 		if (action === SidebarAction.MCP_SERVERS) return toolsStore.isSourceEnabled(ToolSource.MCP);

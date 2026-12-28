@@ -1,33 +1,33 @@
 <!--
-	The way to the keeper's page, which turns the server on and off, shows its logs and updates the
-	harness (a small program of its own on the PC, on a port of its own). Only shown where it answers.
+	What the house runs beside the chat: the keeper, which turns the server on and off, where it
+	answers, and the MCP servers while MCP is on.
 -->
 <script lang="ts">
 	import { InsetList, InsetListRow } from '@ggml-org/llama-ui/app/sheets';
 	import { Power } from '@lucide/svelte';
-	import { onMount } from 'svelte';
+	import McpLogo from '#lib/components/app/misc/McpLogo.svelte';
+	import { SidebarAction } from '#lib/enums/index.ts';
+	import { gardienStore } from '#lib/stores/gardien.svelte.ts';
+	import { uiStore } from '#lib/stores/index.ts';
+	import { openGardien } from '#lib/utils/open-gardien.ts';
 
-	const PORT = 8070;
+	const hasMcp = $derived(uiStore.isSidebarActionShown(SidebarAction.MCP_SERVERS));
 
-	let isThere = $state(false);
-
-	const url = () => `http://${location.hostname}:${PORT}/`;
-
-	onMount(() => {
-		// another port is another origin: whether it answers is all this page may know, and needs
-		fetch(`${url()}etat`, { cache: 'no-store', mode: 'no-cors' }).then(
-			() => (isThere = true),
-			() => {}
-		);
-	});
-
-	const go = () => location.assign(`${url()}?rester=1`);
+	$effect(() => gardienStore.look());
 </script>
 
-{#if isThere}
+{#if gardienStore.isThere || hasMcp}
 	<InsetList title="Le serveur">
-		<InsetListRow chevron icon={Power} onclick={go}>
-			<span class="flex-1">Le gardien</span>
-		</InsetListRow>
+		{#if gardienStore.isThere}
+			<InsetListRow chevron icon={Power} onclick={openGardien}>
+				<span class="flex-1">Le gardien</span>
+			</InsetListRow>
+		{/if}
+
+		{#if hasMcp}
+			<InsetListRow chevron icon={McpLogo} onclick={() => uiStore.openMcpServers()}>
+				<span class="flex-1">Serveurs MCP</span>
+			</InsetListRow>
+		{/if}
 	</InsetList>
 {/if}

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { gardienStore } from '#lib/stores/gardien.svelte.ts';
+	import { openGardien } from '#lib/utils/open-gardien.ts';
 	import { Button } from '@ggml-org/llama-ui/ui/button';
 	import { Settings, SquarePen } from '@lucide/svelte';
 	import {
@@ -579,6 +581,8 @@
 		afterMobileClose(open);
 	}
 
+	$effect(() => gardienStore.look());
+
 	/** Runs a sidebar action, whether picked from the icon strip, the search dialog or a shortcut. */
 	function handleSidebarAction(action: SidebarAction): void {
 		switch (action) {
@@ -592,6 +596,10 @@
 				break;
 			case SidebarAction.MANAGE_MODELS:
 				openDialog(() => uiStore.openModelsManager());
+
+				break;
+			case SidebarAction.GARDIEN:
+				openGardien();
 
 				break;
 			case SidebarAction.MCP_SERVERS:

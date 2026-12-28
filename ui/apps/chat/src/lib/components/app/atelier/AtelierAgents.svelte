@@ -21,6 +21,9 @@
 		{ label: 'Trois', max: 3 }
 	];
 
+	const ASK_MS = 4000;
+
+	let isEmptying = $state(false);
 	let isSetting = $state(false);
 
 	const setting = $derived(store.state);
@@ -53,6 +56,21 @@
 
 		return fait === 'Commence' ? 'Réfléchit' : fait;
 	}
+
+	/** Twice, the second soon after the first: their conversations go with them. */
+	function empty() {
+		if (isEmptying) store.empty().catch(say);
+
+		isEmptying = !isEmptying;
+	}
+
+	$effect(() => {
+		if (!isEmptying) return;
+
+		const timer = setTimeout(() => (isEmptying = false), ASK_MS);
+
+		return () => clearTimeout(timer);
+	});
 
 	async function choose(max: number) {
 		isSetting = true;
@@ -92,6 +110,12 @@
 						{Math.round(agent.jetons / 1000)}k / {Math.round(agent.jetonsMax / 1000)}k
 					</span>
 				</span>
+
+				{#if agent.vitesse}
+					<span class="text-caption text-muted-foreground tabular-nums" data-slot="agent-speed">
+						{agent.vitesse.toFixed(0)} t/s
+					</span>
+				{/if}
 
 				<span class="line-clamp-2 text-caption break-words text-muted-foreground"
 					>{line(agent)}</span
@@ -178,6 +202,15 @@
 						{@render card(agent)}
 					{/each}
 				</ul>
+
+				<Button
+					class="self-start"
+					onclick={empty}
+					size="xs"
+					variant={isEmptying ? 'destructive' : 'ghost'}
+				>
+					{isEmptying ? 'Oui, oublier ces agents' : 'Vider le tiroir'}
+				</Button>
 			</AtelierDrawer>
 		{/if}
 	</section>

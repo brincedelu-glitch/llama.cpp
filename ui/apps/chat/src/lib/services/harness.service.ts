@@ -90,6 +90,8 @@ export interface Agent {
 	souci: string;
 	/** The background tasks it ran as, one for each mission. */
 	taches: number[];
+	/** Tokens a second, of what it writes or last wrote; 0 before that. */
+	vitesse: number;
 }
 
 export interface AgentMessage {
@@ -140,6 +142,14 @@ export class HarnessService {
 	static agents(conversationId: string): Promise<AgentsState & { agents: Agent[] }> {
 		return apiFetch(`/harnais/agents?conversation=${encodeURIComponent(conversationId)}`, {
 			authOnly: true
+		});
+	}
+
+	/** Forgets the agents that have ended, with their conversations. */
+	static emptyAgents(conversationId: string): Promise<AgentsState & { agents: Agent[] }> {
+		return apiFetch(`/harnais/agents?conversation=${encodeURIComponent(conversationId)}`, {
+			body: JSON.stringify({ vider: true }),
+			method: 'POST'
 		});
 	}
 

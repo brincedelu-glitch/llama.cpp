@@ -12,6 +12,7 @@ export enum ScrollCarouselVariant {
  * Sidebar icon strip actions handled directly by the sidebar.
  */
 export enum SidebarAction {
+	GARDIEN = 'gardien',
 	MANAGE_MODELS = 'manage-models',
 	MCP_SERVERS = 'mcp-servers',
 	NEW_CHAT = 'new-chat',

@@ -42,6 +42,7 @@
 	} from '#lib/stores/index.ts';
 	import type { DatabaseMessageExtra } from '#lib/types/index.ts';
 	import { parseFilesToMessageExtras } from '#lib/utils/browser-only.ts';
+	import { keepReadingPlace, takeReadingPlace } from '#lib/utils/reading-place.ts';
 	import { disableScrollHandling, onNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { tick, untrack } from 'svelte';
@@ -246,6 +247,7 @@
 		if (landing?.id && navigation.to?.params?.id !== landing.id) landing = null;
 
 		if (navigation.to?.params?.id) disableScrollHandling();
+		else keepReadingPlace(conversationsStore.activeConversation?.id, stick.stick);
 	});
 
 	// Lands at the bottom of a conversation the first time its messages render.
@@ -276,7 +278,10 @@
 		// the first message stays at the top, where the page put it
 		if (isLanding) return;
 
-		stick.scrollToBottom();
+		const place = takeReadingPlace(id);
+
+		if (place === null) stick.landAtBottom();
+		else stick.returnTo(place);
 	}
 
 	/**
