@@ -55,7 +55,12 @@ export type SyncEvent =
 			genre: 'bonjour';
 			identite: string;
 			rev: number;
-			travaux: { appareil: string; attend?: boolean; conversation: string; message?: LiveMessage }[];
+			travaux: {
+				appareil: string;
+				attend?: boolean;
+				conversation: string;
+				message?: LiveMessage;
+			}[];
 	  }
 	| {
 			conversation: string;
@@ -84,9 +89,13 @@ export class ConversationSyncService {
 		return post('/harnais/demande', { conversation, quoi, texte });
 	}
 
-	/** Whether this device is the one that wakes the model for this task. */
-	static claimWake(appareil: string, tache: string): Promise<{ a_toi: boolean }> {
-		return post('/harnais/reveil', { appareil, tache });
+	/** Whether this device is the one that wakes the model for this task; `jamais`: nobody does. */
+	static claimWake(
+		appareil: string,
+		tache: string,
+		jamais = false
+	): Promise<{ a_toi: boolean; jamais?: boolean }> {
+		return post('/harnais/reveil', { appareil, tache, ...(jamais && { jamais }) });
 	}
 
 	/** Follows what the other devices do, until `signal` ends it or there is no harness. */
@@ -100,10 +109,10 @@ export class ConversationSyncService {
 			open: async (linkSignal) => {
 				onOpening();
 
-				const response = await fetch(
-					`${serverUrl(LIVE)}?${new URLSearchParams({ appareil })}`,
-					{ headers: { Accept: 'text/event-stream', ...getAuthHeaders() }, signal: linkSignal }
-				);
+				const response = await fetch(`${serverUrl(LIVE)}?${new URLSearchParams({ appareil })}`, {
+					headers: { Accept: 'text/event-stream', ...getAuthHeaders() },
+					signal: linkSignal
+				});
 
 				if (!response.ok) throw new ApiError(response.statusText, response.status);
 

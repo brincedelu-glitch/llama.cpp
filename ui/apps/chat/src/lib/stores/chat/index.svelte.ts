@@ -98,6 +98,8 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 		stop: (convId: string) => Promise<boolean>;
 	} | null = null;
 	errorDialogState = $state<ErrorDialogState | null>(null);
+	/** Told that the user stopped a conversation, before anything winds down. */
+	onStop: ((convId: string) => void) | null = null;
 	// true while any conversation has a local pipe, not only the active one
 	isAnyLoading = $derived(this.activity.hasLocal);
 	// true while the active conversation has a pipe, here (send, attach or resume-wait) or on
@@ -222,7 +224,7 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 		return message;
 	}
-		async addSystemPrompt(
+	async addSystemPrompt(
 		draft?: { message: string; files: ChatUploadedFile[] },
 		openEditor = true
 	): Promise<void> {
@@ -680,7 +682,11 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 		// repeated picks update it in place instead of stacking another row.
 		const last = conversationsStore.activeMessages[conversationsStore.activeMessages.length - 1];
 
-		if (last?.role === MessageRole.USER && last.isSynthetic === true && !parseTaskWake(last.content)) {
+		if (
+			last?.role === MessageRole.USER &&
+			last.isSynthetic === true &&
+			!parseTaskWake(last.content)
+		) {
 			await DatabaseService.updateMessage(last.id, { content, isSynthetic: true });
 			conversationsStore.updateMessageAtIndex(conversationsStore.activeMessages.length - 1, {
 				content,
@@ -840,9 +846,7 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 		await this.addSystemPrompt(undefined, false);
 
-		const id = conversationsStore.activeMessages.find(
-			(m) => m.role === MessageRole.SYSTEM
-		)?.id;
+		const id = conversationsStore.activeMessages.find((m) => m.role === MessageRole.SYSTEM)?.id;
 
 		if (!id) return;
 
@@ -1054,6 +1058,8 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 	}
 
 	async stopGenerationForChat(convId: string): Promise<void> {
+		this.onStop?.(convId);
+
 		if (this.activity.isElsewhere(convId)) {
 			if (!(await this.elsewhere?.stop(convId)))
 				toast.info('L’autre appareil ne répond pas', {

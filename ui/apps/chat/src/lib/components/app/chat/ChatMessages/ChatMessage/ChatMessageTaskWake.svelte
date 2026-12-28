@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { BellRing } from '@lucide/svelte';
+	import ChatMessageActionIconsBranchingControls from '#lib/components/app/chat/ChatMessages/ChatMessageActions/ChatMessageActionIcons/ChatMessageActionIconsBranchingControls.svelte';
 	import type { DatabaseMessage } from '#lib/types/index.ts';
 	import { parseTaskWake } from '#lib/utils/task-wake.ts';
 
@@ -32,4 +33,7 @@
 		<pre
 			class="mt-2 max-h-80 overflow-auto rounded-lg bg-muted/40 p-3 text-caption whitespace-pre-wrap">{message.content}</pre>
 	</details>
+
+	<!-- the other versions of what follows, as under any other message -->
+	<ChatMessageActionIconsBranchingControls class="justify-end" />
 {/if}

@@ -1,10 +1,19 @@
 <script lang="ts">
-	import { ChatForm } from '#lib/components/app/index.ts';
+	import { Button } from '@ggml-org/llama-ui/ui/button';
+	import { ChatForm, DialogConfirmation } from '#lib/components/app/index.ts';
 	import { SYSTEM_MESSAGE_PLACEHOLDER } from '#lib/constants/index.ts';
 	import { MessageRole } from '#lib/enums/index.ts';
 	import { useDraftMessages } from '#lib/hooks/use-draft-messages.svelte.ts';
-	import { chatStore, conversationsStore, deviceStore, serverStore } from '#lib/stores/index.ts';
+	import {
+		chatStore,
+		contextStatsStore,
+		conversationsStore,
+		deviceStore,
+		serverStore
+	} from '#lib/stores/index.ts';
+	import { placeStore } from '#lib/stores/place.svelte.ts';
 	import type { DatabaseMessageExtra } from '#lib/types/index.ts';
+	import { HEAVY_TOKENS, mayBeHeavy, textFiles, weigh } from '#lib/utils/heavy-message.ts';
 	import { hapticTap, shouldTypeToFocus } from '#lib/utils/index.ts';
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
@@ -125,9 +134,64 @@
 		onFileUpload?.(files);
 	}
 
+	// a message heavy enough to crowd the model's memory: the user says what to do with it
+	let heavy = $state<{ percent: number | null; tokens: number } | null>(null);
+	let isWeighing = false;
+
+	const count = (n: number) => n.toLocaleString('fr-FR');
+
+	async function isTooHeavy(): Promise<boolean> {
+		const tokens = await weigh(message, uploadedFiles, contextStatsStore.activeModelId);
+		const total = contextStatsStore.contextTotal;
+
+		if (tokens < HEAVY_TOKENS) return false;
+
+		// whether there is a folder to put it in, which the dialog offers
+		if (!placeStore.state) await placeStore.read();
+
+		heavy = { percent: total ? Math.round((tokens / total) * 100) : null, tokens };
+
+		return true;
+	}
+
+	/** The long text goes to the folder the model works in; the user then adds what to do with it. */
+	function putHeavyInWorkshop() {
+		heavy = null;
+
+		const texts = textFiles(uploadedFiles);
+		const files = texts.map(({ file, name }) => new File([file], name, { type: file.type }));
+
+		uploadedFiles = uploadedFiles.filter((file) => !texts.includes(file));
+
+		if (mayBeHeavy(message, [])) {
+			files.push(new File([message], 'message.txt', { type: 'text/plain' }));
+			message = '';
+		}
+
+		onWorkshopFiles?.(files);
+		toast.info('Dis-lui maintenant quoi chercher dedans, puis envoie.');
+	}
+
 	async function handleSubmit() {
 		if (isSystemMode) return handleSystemSubmit();
 
+		// nearly every message: sent in the same task as the tap
+		if (!mayBeHeavy(message, uploadedFiles)) return send();
+
+		if (isWeighing) return;
+
+		isWeighing = true;
+
+		try {
+			if (await isTooHeavy()) return;
+		} finally {
+			isWeighing = false;
+		}
+
+		return send();
+	}
+
+	async function send() {
 		if (
 			(!message.trim() && uploadedFiles.length === 0 && attachments.length === 0) ||
 			disabled ||
@@ -156,7 +220,7 @@
 		let success = false;
 
 		try {
-			success = await onSend?.(messageToSend, filesToSend, attachmentsToSend) ?? false;
+			success = (await onSend?.(messageToSend, filesToSend, attachmentsToSend)) ?? false;
 		} catch (error) {
 			console.error('Failed to send message:', error);
 			toast.error('Failed to send the message, your draft was restored');
@@ -294,3 +358,35 @@
 		systemMode={isSystemMode}
 	/>
 </div>
+
+<!-- without the folder there is nowhere else to put it: the only other way is to send it -->
+<DialogConfirmation
+	cancelText="Annuler"
+	confirmText={placeStore.state ? 'Déposer dans l’atelier' : 'Envoyer quand même'}
+	description={heavy
+		? `Il fait ${count(heavy.tokens)} tokens${heavy.percent === null ? '' : `, soit ${heavy.percent} % de sa mémoire`}, et ils y resteront pour toute la suite de la conversation.${placeStore.state ? ' Dans l’atelier, le modèle peut fouiller dedans sans tout avaler.' : ''}`
+		: ''}
+	onCancel={() => (heavy = null)}
+	onConfirm={() => {
+		if (placeStore.state) return putHeavyInWorkshop();
+
+		heavy = null;
+		void send();
+	}}
+	open={heavy !== null}
+	title="Ce message est énorme"
+>
+	{#if placeStore.state}
+		<Button
+			class="self-start"
+			onclick={() => {
+				heavy = null;
+				void send();
+			}}
+			size="sm"
+			variant="ghost"
+		>
+			Envoyer quand même
+		</Button>
+	{/if}
+</DialogConfirmation>

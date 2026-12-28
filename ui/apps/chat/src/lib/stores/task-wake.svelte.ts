@@ -50,6 +50,9 @@ interface EndedTask {
 	task: BackgroundTask;
 }
 
+/** llama-server counts from 1 again when it restarts: the start tells two tasks apart. */
+const wakeKey = (task: BackgroundTask) => `${task.id}-${task.started_at}`;
+
 class TaskWakeStore {
 	/** Goes up as the model is woken: the chat screen brings the reader to the new messages. */
 	wakes = $state(0);
@@ -59,6 +62,8 @@ class TaskWakeStore {
 	// the task could not be told now: it stays in the queue
 	private retry = false;
 	private started = false;
+	// tasks the user cut short with Stop, as `wakeKey` names them
+	private refused = new Set<string>();
 	// the conversation whose current reply a wake asked for
 	private woken = '';
 
@@ -68,6 +73,7 @@ class TaskWakeStore {
 		this.started = true;
 		backgroundTasksStore.onEnded = (conversationId, task, live) =>
 			this.ended(conversationId, task, live);
+		chatStore.onStop = (conversationId) => this.stopped(conversationId);
 
 		$effect.root(() => {
 			$effect(() => {
@@ -123,7 +129,19 @@ class TaskWakeStore {
 
 		if (this.queue.some((entry) => entry.task.id === task.id)) return;
 
+		if (this.refused.has(wakeKey(task))) return;
+
 		this.queue = [...this.queue, { conversationId, endedAt: live ? Date.now() : null, task }];
+	}
+
+	/** Stop means stop: the tasks waiting their turn do not start the model again. */
+	private stopped(conversationId: string): void {
+		for (const { task } of this.queue.filter((entry) => entry.conversationId === conversationId)) {
+			this.refused.add(wakeKey(task));
+			conversationSyncStore.refuseWake(wakeKey(task));
+		}
+
+		this.queue = this.queue.filter((entry) => entry.conversationId !== conversationId);
 	}
 
 	private async wake({ conversationId, endedAt, task }: EndedTask): Promise<void> {
@@ -133,8 +151,13 @@ class TaskWakeStore {
 
 		try {
 			// with the conversation open on several devices, one of them wakes the model
-			if (!(await conversationSyncStore.claimWake(`${task.id}-${task.started_at}`))) {
-				this.woken = conversationId;
+			const claim = await conversationSyncStore.claimWake(wakeKey(task));
+
+			if (claim === 'never') return;
+
+			if (claim !== 'mine') {
+				if (claim === 'other') this.woken = conversationId;
+
 				this.retry = true;
 				await sleep(CLAIMED_ELSEWHERE_MS);
 
@@ -168,6 +191,8 @@ class TaskWakeStore {
 
 				return;
 			}
+
+			if (this.refused.has(wakeKey(task))) return;
 
 			this.woken = conversationId;
 			this.wakes++;

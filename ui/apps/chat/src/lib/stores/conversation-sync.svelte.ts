@@ -19,16 +19,8 @@ import {
 	type SyncKind,
 	type SyncLine
 } from '#lib/services/conversation-sync.service.ts';
-import {
-	DatabaseService,
-	type RowRef,
-	type SyncedRow
-} from '#lib/services/database.service.ts';
-import {
-	type SyncedState,
-	syncKey,
-	SyncStateService
-} from '#lib/services/sync-state.service.ts';
+import { DatabaseService, type RowRef, type SyncedRow } from '#lib/services/database.service.ts';
+import { type SyncedState, syncKey, SyncStateService } from '#lib/services/sync-state.service.ts';
 import { agenticStore } from '#lib/stores/agentic/index.svelte.ts';
 import { chatActivityStore } from '#lib/stores/chat/activity.svelte.ts';
 import { draftMessagesStore } from '#lib/stores/chat/drafts.svelte.ts';
@@ -67,6 +59,9 @@ const RUN_END_MS = 700;
 const FRESH_MS = 2500;
 const FIND_MS = 20_000;
 const DEVICE_KEY = 'LlamaUi.syncDevice';
+
+/** `later`: it can't be known yet. `never`: the user stopped the model. */
+export type WakeClaim = 'later' | 'mine' | 'never' | 'other';
 
 interface Changed {
 	convId?: string;
@@ -107,7 +102,13 @@ class ConversationSyncStore {
 	private running = $state.raw<string[]>([]);
 	private scanned = false;
 	private settle: () => void = () => {};
-	private readonly settled = new Promise<void>((resolve) => (this.settle = resolve));
+	private isSettled = false;
+	private readonly settled = new Promise<void>((resolve) => {
+		this.settle = () => {
+			this.isSettled = true;
+			resolve();
+		};
+	});
 	private started = false;
 	private state = new Map<string, SyncedState>();
 	private tellAgain = false;
@@ -118,17 +119,34 @@ class ConversationSyncStore {
 	// a link is up, and what came before it was read
 	private upToDate = false;
 
-	/** Whether this device wakes the model for a task: only one does. */
-	async claimWake(task: string): Promise<boolean> {
-		if (!this.available) return true;
+	/**
+	 * Whether this device wakes the model for a task: only one does, and only once it has what the
+	 * others wrote. On an older state the task looks new, and its message would start a second
+	 * branch that hides everything written since.
+	 */
+	async claimWake(task: string): Promise<WakeClaim> {
+		// a page that just opened does not know yet whether a harness keeps the conversations
+		if (!this.isSettled) await Promise.race([this.settled, sleep(FRESH_MS)]);
 
-		await this.fresh();
+		if (!this.isSettled) return 'later';
+
+		if (!this.available) return 'mine';
+
+		if (!(await this.isFresh())) return 'later';
 
 		try {
-			return (await ConversationSyncService.claimWake(this.device, task)).a_toi;
+			const { a_toi, jamais } = await ConversationSyncService.claimWake(this.device, task);
+
+			return jamais ? 'never' : a_toi ? 'mine' : 'other';
 		} catch {
-			return true;
+			return 'later';
 		}
+	}
+
+	/** The user stopped the model: no device wakes it for this task. */
+	refuseWake(task: string): void {
+		if (this.available)
+			void ConversationSyncService.claimWake(this.device, task, true).catch(() => {});
 	}
 
 	/** A conversation that is not in this browser may be on its way from the others. */
@@ -145,6 +163,21 @@ class ConversationSyncStore {
 		await Promise.race([this.pull().catch(() => {}), sleep(FRESH_MS)]);
 	}
 
+	/** Like `fresh`, and says whether it worked. */
+	private async isFresh(): Promise<boolean> {
+		if (this.upToDate) return true;
+
+		if (!this.scanned) return false;
+
+		return Promise.race([
+			this.pull().then(
+				() => true,
+				() => false
+			),
+			sleep(FRESH_MS).then(() => false)
+		]);
+	}
+
 	start(): void {
 		if (this.started) return;
 
@@ -154,12 +187,9 @@ class ConversationSyncStore {
 		// the reply may go on without this page: another one takes it over at once
 		window.addEventListener('pagehide', () => {
 			for (const id of this.running)
-				void ConversationSyncService.tell(
-					this.device,
-					id,
-					{ fini: true, perdu: true },
-					true
-				).catch(() => {});
+				void ConversationSyncService.tell(this.device, id, { fini: true, perdu: true }, true).catch(
+					() => {}
+				);
 		});
 
 		DatabaseService.onRowChange(({ convId, id, table }) =>
@@ -243,11 +273,7 @@ class ConversationSyncStore {
 			settingsStore.updateConfig(known, value as never);
 	}
 
-	private async ask(
-		convId: string,
-		what: 'arreter' | 'envoyer',
-		text?: string
-	): Promise<boolean> {
+	private async ask(convId: string, what: 'arreter' | 'envoyer', text?: string): Promise<boolean> {
 		try {
 			return (await ConversationSyncService.ask(convId, what, text)).transmis;
 		} catch {
@@ -625,7 +651,8 @@ class ConversationSyncStore {
 		const known = this.state.get(syncKey('r', key));
 		const value = this.settingRow(key);
 
-		if (value && known?.hash !== textHash(JSON.stringify(value))) this.touch({ id: key, kind: 'r' });
+		if (value && known?.hash !== textHash(JSON.stringify(value)))
+			this.touch({ id: key, kind: 'r' });
 	}
 
 	/** Undefined for a setting nobody has changed here. */
