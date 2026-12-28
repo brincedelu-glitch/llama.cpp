@@ -102,7 +102,7 @@
 
 {#snippet removeButton()}
 	<div
-		class="absolute top-2 right-2 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+		class="absolute top-2 right-2 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(pointer:coarse)]:opacity-100"
 	>
 		<ActionIcon icon={X} onclick={() => onRemove?.(id)} stopPropagationOnClick tooltip="Remove" />
 	</div>
@@ -175,7 +175,7 @@
 			<span
 				class="max-w-24 truncate text-label text-foreground {readonly
 					? ''
-					: 'group-hover:pr-6'} md:max-w-32"
+					: 'group-hover:pr-6 [@media(pointer:coarse)]:mr-6'} md:max-w-32"
 			>
 				{name}
 			</span>

@@ -58,8 +58,9 @@
 	{/if}
 
 	{#if !readonly}
+		<!-- a finger has no hover: a cross it can't see would take its tap -->
 		<div
-			class="absolute top-1 right-1 flex items-center justify-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+			class="absolute top-1 right-1 flex items-center justify-center rounded-md opacity-0 [@media(pointer:coarse)]:bg-black/55 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(pointer:coarse)]:opacity-100"
 		>
 			<ActionIcon
 				class="text-white"
