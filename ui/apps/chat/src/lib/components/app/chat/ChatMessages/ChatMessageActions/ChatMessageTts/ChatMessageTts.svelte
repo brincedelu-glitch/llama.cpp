@@ -13,6 +13,8 @@
 	import { ActionIcon } from '#lib/components/app/index.ts';
 	import { SETTINGS_KEYS } from '#lib/constants/index.ts';
 	import { settingsStore } from '#lib/stores/index.ts';
+	import { hasAppDictation } from '#lib/utils/browser-speech.ts';
+	import { speechServerUrl } from '#lib/utils/speech-server.ts';
 	import { leadInClip, leadInSeconds, withLeadIn } from '#lib/utils/speech-lead-in.ts';
 	import { Loader2, Pause, Play, Volume2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
@@ -47,9 +49,17 @@
 	// Going from the lead-in clip to the voice can swallow a few samples again.
 	const MIN_LEAD_IN_SECONDS = 0.2;
 
-	let engine = $derived(String(settingsStore.config[SETTINGS_KEYS.TTS_ENGINE] ?? 'browser'));
+	// an Android app's web view has no voices of its own: only the server can speak there
+	const synthesis =
+		typeof window !== 'undefined' && 'speechSynthesis' in window && !hasAppDictation()
+			? window.speechSynthesis
+			: null;
+
+	let engine = $derived(
+		synthesis ? String(settingsStore.config[SETTINGS_KEYS.TTS_ENGINE] ?? 'browser') : 'supertonic'
+	);
 	let serverUrl = $derived(
-		String(settingsStore.config[SETTINGS_KEYS.TTS_SERVER_URL] ?? '') || 'http://127.0.0.1:7788'
+		speechServerUrl(settingsStore.config[SETTINGS_KEYS.TTS_SERVER_URL], location.hostname)
 	);
 	let voice = $derived(String(settingsStore.config[SETTINGS_KEYS.TTS_VOICE] ?? '') || 'F1');
 	let lang = $derived(String(settingsStore.config[SETTINGS_KEYS.TTS_LANG] ?? '') || 'fr');
@@ -92,11 +102,11 @@
 	}
 
 	function pickFrenchVoice(): SpeechSynthesisVoice | undefined {
-		const voices = speechSynthesis.getVoices();
+		const voices = synthesis?.getVoices();
 
 		return (
-			voices.find((v) => v.lang.startsWith('fr') && /female|femme/i.test(v.name)) ??
-			voices.find((v) => v.lang.startsWith('fr'))
+			voices?.find((v) => v.lang.startsWith('fr') && /female|femme/i.test(v.name)) ??
+			voices?.find((v) => v.lang.startsWith('fr'))
 		);
 	}
 
@@ -175,7 +185,7 @@
 		abortController?.abort();
 		abortController = null;
 
-		speechSynthesis.cancel();
+		synthesis?.cancel();
 		cleanupAudio();
 
 		isLoading = false;
@@ -208,7 +218,7 @@
 		};
 
 		isSpeaking = true;
-		speechSynthesis.speak(utterance);
+		synthesis?.speak(utterance);
 	}
 
 	async function fetchChunk(chunk: string, signal: AbortSignal): Promise<Blob> {
@@ -380,7 +390,7 @@
 			// on its own when it arrives, since isPaused is about to be false.
 			if (clipReady) void audioEl?.play();
 		} else {
-			speechSynthesis.resume();
+			synthesis?.resume();
 		}
 
 		// A fallback in case the native pause/resume event never fires on this
@@ -391,7 +401,7 @@
 
 	function pausePlayback() {
 		if (engine === 'supertonic') audioEl?.pause();
-		else speechSynthesis.pause();
+		else synthesis?.pause();
 
 		isSpeaking = false;
 		isPaused = true;
