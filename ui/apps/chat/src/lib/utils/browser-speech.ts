@@ -45,6 +45,14 @@ export function browserSpeechRecognition(): BrowserSpeechRecognitionClass | null
 	return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null;
 }
 
+/**
+ * Whether the page runs in the Android app, which listens for it with the phone's own recognition.
+ * The app then holds the microphone, so the page needs neither https nor a microphone of its own.
+ */
+export function hasAppDictation(): boolean {
+	return typeof window !== 'undefined' && 'GemmaDictee' in window;
+}
+
 /** Regions for the languages given without one: recognition wants a full tag such as fr-FR. */
 const LANGUAGE_REGIONS: Record<string, string> = {
 	de: 'de-DE',

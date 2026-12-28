@@ -292,8 +292,11 @@
 		return { from, to };
 	}
 
-	/** Focus the editor with the cursor at `offset` (default: the end of the text). */
-	export function focusAt(offset?: number) {
+	/**
+	 * Focus the editor with the cursor at `offset` (default: the end of the text). Without
+	 * `takeFocus` only the cursor moves: on a phone the focus opens the keyboard.
+	 */
+	export function focusAt(offset?: number, takeFocus = true) {
 		if (!view) return;
 
 		// the caller may have just changed `value`: place the cursor in the new text
@@ -302,14 +305,15 @@
 		const length = view.state.doc.length;
 
 		view.dispatch({ selection: { anchor: Math.min(offset ?? length, length) } });
-		view.focus();
+
+		if (takeFocus) view.focus();
 	}
 
 	/**
 	 * Replace the text with `next` as one edit the user can undo (e.g. a picked mention),
-	 * focused with the cursor at `caret`; onChange reports it like typing.
+	 * focused (unless told not to) with the cursor at `caret`; onChange reports it like typing.
 	 */
-	export function replaceText(next: string, caret = next.length) {
+	export function replaceText(next: string, caret = next.length, takeFocus = true) {
 		if (!view) return;
 
 		view.dispatch({
@@ -317,7 +321,8 @@
 			selection: { anchor: Math.min(caret, next.length) },
 			userEvent: 'input.complete'
 		});
-		view.focus();
+
+		if (takeFocus) view.focus();
 	}
 
 	export function focus() {

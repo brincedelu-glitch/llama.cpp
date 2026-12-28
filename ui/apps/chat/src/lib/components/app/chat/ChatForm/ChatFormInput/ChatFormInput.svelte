@@ -161,14 +161,14 @@
 		return editor?.getSelectionRange() ?? { from: 0, to: 0 };
 	}
 
-	export function setCaretOffset(offset: number) {
-		editor?.focusAt(offset);
+	export function setCaretOffset(offset: number, takeFocus = true) {
+		editor?.focusAt(offset, takeFocus);
 	}
 
 	/** Replace the text as one undoable edit with the cursor at `caret` (e.g. a picked mention). */
-	export function replaceText(next: string, caret: number) {
+	export function replaceText(next: string, caret: number, takeFocus = true) {
 		if (editor) {
-			editor.replaceText(next, caret);
+			editor.replaceText(next, caret, takeFocus);
 		} else {
 			handleChange(next);
 		}

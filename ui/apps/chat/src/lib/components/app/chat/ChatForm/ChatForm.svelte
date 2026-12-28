@@ -47,6 +47,7 @@
 		SpecialFileType
 	} from '#lib/enums/index.ts';
 	import { type ComposerHandle, extensions } from '#lib/extensions/index.ts';
+	import { hasAppDictation } from '#lib/utils/browser-speech.ts';
 	import { useBrowserDictation } from '#lib/hooks/use-browser-dictation.svelte.ts';
 	import { useChatFormExpansion } from '#lib/hooks/use-chat-form-expansion.svelte.ts';
 	import { useChatFormPickers } from '#lib/hooks/use-chat-form-pickers.svelte.ts';
@@ -352,18 +353,23 @@
 		getSelectionRange: () =>
 			inputRef?.getSelectionRange() ?? { from: value.length, to: value.length },
 		getValue: () => value,
-		replaceText: (next, caret) => inputRef?.replaceText(next, caret),
-		setCaretOffset: (offset) => inputRef?.setCaretOffset(offset),
+		// on a phone the focus would open the keyboard over what is being dictated
+		replaceText: (next, caret) => inputRef?.replaceText(next, caret, !deviceStore.isMobile),
+		setCaretOffset: (offset) => inputRef?.setCaretOffset(offset, !deviceStore.isMobile),
 		setValue: (next) => {
 			value = next;
 			onValueChange?.(next);
 		}
 	});
-	// a phone's keyboard has its own dictation, and a model that hears has its own microphone
-	let showDictation = $derived(dictation.isSupported && !deviceStore.isMobile && !voice.showButton);
+	// a phone's keyboard has its own dictation, but the Android app brings one to the page; a model
+	// that hears has its own microphone
+	const appDictates = hasAppDictation();
+	let showDictation = $derived(
+		dictation.isSupported && (appDictates || !deviceStore.isMobile) && !voice.showButton
+	);
 
 	function handleDictationClick() {
-		if (micUnavailableReason) {
+		if (micUnavailableReason && !appDictates) {
 			toast.error(micUnavailableReason);
 
 			return;

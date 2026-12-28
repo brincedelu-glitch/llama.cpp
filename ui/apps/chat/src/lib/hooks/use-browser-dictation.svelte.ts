@@ -14,6 +14,7 @@ import {
 	browserSpeechRecognition,
 	type BrowserSpeechRecognitionClass,
 	followSpeech,
+	hasAppDictation,
 	joinSpeech,
 	type LocalSpeechOptions,
 	speechLanguage,
@@ -28,7 +29,8 @@ import { toast } from 'svelte-sonner';
 
 const MESSAGE = {
 	denied: 'The browser may not use the microphone. Allow it from the icon beside the address.',
-	downloading: (lang: string) => `Downloading the ${lang} speech pack, once. Dictation starts after.`,
+	downloading: (lang: string) =>
+		`Downloading the ${lang} speech pack, once. Dictation starts after.`,
 	failed: 'Dictation stopped.',
 	noLocal: (lang: string) => `This browser can't recognise ${lang} on this computer.`,
 	noLocalMore: "Its online service can, but your voice then goes to the browser's maker.",
@@ -107,7 +109,6 @@ export function useBrowserDictation(target: BrowserDictationTarget) {
 		Speech: BrowserSpeechRecognitionClass,
 		options: LocalSpeechOptions
 	): Promise<boolean> {
-
 		try {
 			const status = (await Speech.available?.(options)) ?? 'unavailable';
 
@@ -168,7 +169,7 @@ export function useBrowserDictation(target: BrowserDictationTarget) {
 		}
 
 		// opened first and kept open: the session then starts on a microphone that is already awake
-		const opened = await openVoiceMeter();
+		const opened = hasAppDictation() ? null : await openVoiceMeter();
 
 		if (id !== run) {
 			opened?.close();
@@ -357,7 +358,11 @@ export function useBrowserDictation(target: BrowserDictationTarget) {
 
 			const shown = Array.from(results).slice(taken);
 
-			if (shown.length > 0 && !shown[shown.length - 1].isFinal && commandIn(shown, shown.length - 1))
+			if (
+				shown.length > 0 &&
+				!shown[shown.length - 1].isFinal &&
+				commandIn(shown, shown.length - 1)
+			)
 				shown.pop();
 
 			const heardNow = followSpeech(current, speechText(shown, lang));
@@ -391,8 +396,7 @@ export function useBrowserDictation(target: BrowserDictationTarget) {
 				hasLeft = true;
 			}
 
-			const short =
-				!hasLeft && Date.now() - startedAt < SHORT_SESSION_MS ? shortSessions + 1 : 0;
+			const short = !hasLeft && Date.now() - startedAt < SHORT_SESSION_MS ? shortSessions + 1 : 0;
 			const isOn = state === 'listening' || state === 'starting';
 
 			if (isOn && !failure && short < MAX_SHORT_SESSIONS) {
