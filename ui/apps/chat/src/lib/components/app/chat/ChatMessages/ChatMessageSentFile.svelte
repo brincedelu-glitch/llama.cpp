@@ -65,15 +65,20 @@
 		isBusy = true;
 
 		try {
-			const url = URL.createObjectURL(await read());
 			const link = document.createElement('a');
+			// an Android app can't save a blob of the page: its downloader needs a real address
+			const isInApp = / wv\)/.test(navigator.userAgent);
+			const url = isInApp
+				? await HarnessService.sentFileLink(conversationId, file.id)
+				: URL.createObjectURL(await read());
 
 			link.href = url;
 			link.download = file.name;
 			document.body.append(link);
 			link.click();
 			link.remove();
-			setTimeout(() => URL.revokeObjectURL(url), RELEASE_AFTER_MS);
+
+			if (!isInApp) setTimeout(() => URL.revokeObjectURL(url), RELEASE_AFTER_MS);
 		} catch (error) {
 			failure = error instanceof Error ? error.message : String(error);
 		} finally {

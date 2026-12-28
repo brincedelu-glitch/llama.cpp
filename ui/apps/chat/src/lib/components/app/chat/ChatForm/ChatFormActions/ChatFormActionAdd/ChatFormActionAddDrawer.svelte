@@ -14,6 +14,7 @@
 		Camera,
 		Files,
 		Folder,
+		FolderInput,
 		Images,
 		MessageSquare,
 		Paperclip,
@@ -37,6 +38,7 @@
 	import { useToolsPanel } from '#lib/hooks/use-tools-panel.svelte.ts';
 	import { conversationFilesStore } from '#lib/stores/conversation-files.svelte.ts';
 	import { toolsStore } from '#lib/stores/index.ts';
+	import { placeStore } from '#lib/stores/place.svelte.ts';
 	import type { ToolGroup } from '#lib/types/index.ts';
 	import { getToolDisplay } from '#lib/utils/index.ts';
 	import type { Snippet } from 'svelte';
@@ -73,6 +75,7 @@
 	let cameraInput: HTMLInputElement | undefined = $state();
 	let galleryInput: HTMLInputElement | undefined = $state();
 	let filesInput: HTMLInputElement | undefined = $state();
+	let workshopInput: HTMLInputElement | undefined = $state();
 
 	const attachmentMenu = useAttachmentMenu(
 		() => ({
@@ -123,6 +126,7 @@
 	function open() {
 		pages.reset();
 		drawerOpen = true;
+		void placeStore.read();
 	}
 
 	function push(next: Page) {
@@ -163,17 +167,32 @@
 		}
 	}
 
+	function handleWorkshopSelect(event: Event) {
+		const files = pickedFiles(event);
+
+		if (files.length === 0) return;
+
+		drawerOpen = false;
+		chatFormActions.onWorkshopFilesSelect?.(files);
+	}
+
 	function handleFilesSelect(event: Event) {
+		const files = pickedFiles(event);
+
+		if (files.length === 0) return;
+
+		drawerOpen = false;
+		chatFormActions.onFilesSelect?.(files);
+	}
+
+	function pickedFiles(event: Event): File[] {
 		const input = event.currentTarget as HTMLInputElement;
 		const files = input.files ? Array.from(input.files) : [];
 
 		// cleared so the same file can be picked again
 		input.value = '';
 
-		if (files.length === 0) return;
-
-		drawerOpen = false;
-		chatFormActions.onFilesSelect?.(files);
+		return files;
 	}
 </script>
 
@@ -198,6 +217,15 @@
 />
 
 <input bind:this={filesInput} class="hidden" multiple onchange={handleFilesSelect} type="file" />
+
+<input
+	bind:this={workshopInput}
+	class="hidden"
+	data-slot="workshop-input"
+	multiple
+	onchange={handleWorkshopSelect}
+	type="file"
+/>
 
 <div class="flex items-center gap-1 {className}">
 	<Drawer.Root bind:open={drawerOpen}>
@@ -264,6 +292,12 @@
 				</span>
 			{/if}
 		</InsetListRow>
+
+		{#if chatFormActions.onWorkshopFilesSelect}
+			<InsetListRow icon={FolderInput} onclick={() => workshopInput?.click()}>
+				{ATTACHMENT_MENU_TEXT.WORKSHOP}
+			</InsetListRow>
+		{/if}
 
 		{#if conversationFilesStore.count > 0}
 			<InsetListRow

@@ -50,6 +50,7 @@ import type {
 import type {
 	DatabaseMessageExtraMcpPrompt,
 	DatabaseMessageExtraMcpResource,
+	DatabaseMessageExtraWorkshopFile,
 	OpenAIToolDefinition
 } from '#lib/types/index.ts';
 import { isAbortError } from '#lib/utils/abort.ts';
@@ -57,7 +58,7 @@ import { ApiError } from '#lib/utils/api-fetch.ts';
 import { getAuthHeaders, getJsonHeaders } from '#lib/utils/api-headers.ts';
 import { characterRules } from '#lib/utils/character-rules.ts';
 import { formatContextMark } from '#lib/utils/context-mark.ts';
-import { formatAttachmentText } from '#lib/utils/formatters.ts';
+import { formatAttachmentText, formatFileSize } from '#lib/utils/formatters.ts';
 import {
 	audioContentPart,
 	imageContentPart,
@@ -90,6 +91,11 @@ function streamStorageKey(conversationId: string): string {
 /** What a model without vision reads in place of an image. */
 function hiddenImageNote(name: string): string {
 	return `[Image « ${name} » jointe ici, mais ce modèle ne voit pas les images]`;
+}
+
+/** What the model reads for a file put in the folder it works in. */
+function workshopFileNote({ path, pcPath, size }: DatabaseMessageExtraWorkshopFile): string {
+	return `[Fichier déposé par l'utilisateur dans ton atelier : ${path}${size === undefined ? '' : ` (${formatFileSize(size)})`}. Depuis le PC libre, son chemin est : ${pcPath}]`;
 }
 
 function withTimeMarker({
@@ -394,6 +400,11 @@ export class ChatService {
 				),
 				type: ContentPartType.TEXT
 			});
+		}
+
+		for (const extra of message.extra) {
+			if (extra.type === AttachmentType.WORKSHOP)
+				contentParts.push({ text: workshopFileNote(extra), type: ContentPartType.TEXT });
 		}
 
 		const mcpResources = message.extra.filter(

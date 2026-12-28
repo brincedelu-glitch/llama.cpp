@@ -3,12 +3,14 @@ import { clampPdfDpi } from './pdf-dpi';
 import { convertPdfToImage, convertPdfToText } from './pdf-processing';
 import { isLikelyTextFile, readFileAsText } from './text-files';
 import { AttachmentType, FileTypeCategory, SpecialFileType } from '#lib/enums/index.ts';
+import { HarnessService } from '#lib/services/harness.service.ts';
 import { modelsStore } from '#lib/stores/models/index.svelte.ts';
 import { settingsStore } from '#lib/stores/settings/index.svelte.ts';
 import { voiceTranscriptsStore } from '#lib/stores/voice-transcripts.svelte.ts';
 import type {
 	ChatUploadedFile,
 	DatabaseMessageExtra,
+	DatabaseMessageExtraWorkshopFile,
 	FileProcessingResult
 } from '#lib/types/index.ts';
 import { getFileTypeCategory } from '#lib/utils/index.ts';
@@ -32,6 +34,49 @@ function readFileAsBase64(file: File): Promise<string> {
 	});
 }
 
+/** Files already put in the workshop, by attachment: a send tried again does not send them twice. */
+const inWorkshop = new Map<string, DatabaseMessageExtraWorkshopFile>();
+
+/** Null when it could not be put there, which the user is told. */
+async function putInWorkshop(
+	file: ChatUploadedFile
+): Promise<DatabaseMessageExtraWorkshopFile | null> {
+	const done = inWorkshop.get(file.id);
+
+	if (done) return done;
+
+	const say = (part: number) => `« ${file.name} » part dans l’atelier : ${Math.round(part * 100)} %`;
+	const id = toast.loading(say(0), { duration: Infinity });
+
+	try {
+		const { chemin, nom, octets, pc } = await HarnessService.putInWorkshop(file.original ?? file.file, (part) =>
+			toast.loading(say(part), { duration: Infinity, id })
+		);
+		const extra: DatabaseMessageExtraWorkshopFile = {
+			name: nom,
+			path: chemin,
+			pcPath: pc,
+			size: octets,
+			type: AttachmentType.WORKSHOP
+		};
+
+		inWorkshop.set(file.id, extra);
+		// its card in the message says where it is
+		toast.dismiss(id);
+
+		return extra;
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+
+		toast.error(`« ${file.name} » n’est pas parti : ${reason}. Ton message n’est pas envoyé.`, {
+			duration: 10_000,
+			id
+		});
+
+		return null;
+	}
+}
+
 export async function parseFilesToMessageExtras(
 	files: ChatUploadedFile[],
 	activeModelId?: string
@@ -40,6 +85,17 @@ export async function parseFilesToMessageExtras(
 	const emptyFiles: string[] = [];
 
 	for (const file of files) {
+		if (file.workshop) {
+			const extra = await putInWorkshop(file);
+
+			if (!extra) return { emptyFiles, extras, isFailed: true };
+
+			extras.push(extra);
+
+			// no type: the model only gets its path
+			if (!file.type) continue;
+		}
+
 		if (file.type === SpecialFileType.MCP_PROMPT && file.mcpPrompt) {
 			extras.push({
 				arguments: file.mcpPrompt.arguments,

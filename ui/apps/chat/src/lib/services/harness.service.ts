@@ -72,6 +72,13 @@ export interface Mission {
 	texte: string;
 }
 
+export interface WorkshopFile {
+	chemin: string;
+	nom: string;
+	octets: number;
+	pc: string;
+}
+
 const missionPath = (conversationId: string) =>
 	`/harnais/mission?conversation=${encodeURIComponent(conversationId)}`;
 
@@ -100,6 +107,36 @@ export class HarnessService {
 
 	static programs(): Promise<MachineProgram[]> {
 		return apiFetch<MachineProgram[]>('/harnais/applications', { authOnly: true });
+	}
+
+	/** Puts a file in the folder the model works in, whatever its type. The harness never opens it. */
+	static putInWorkshop(file: File, onProgress?: (part: number) => void): Promise<WorkshopFile> {
+		// fetch does not tell how much of a body has left
+		return new Promise((resolve, reject) => {
+			const request = new XMLHttpRequest();
+
+			request.open('POST', serverUrl(`/harnais/depot?nom=${encodeURIComponent(file.name)}`));
+
+			for (const [name, value] of Object.entries(getAuthHeaders()))
+				request.setRequestHeader(name, value);
+
+			request.setRequestHeader('Content-Type', 'application/octet-stream');
+			request.upload.onprogress = ({ loaded, total }) => total && onProgress?.(loaded / total);
+			request.onerror = () => reject(new Error('la liaison avec la maison est coupée'));
+			request.onload = () => {
+				let said;
+
+				try {
+					said = JSON.parse(request.responseText);
+				} catch {
+					// no answer of the harness's own
+				}
+
+				if (request.status === 200 && said?.chemin) resolve(said);
+				else reject(new ApiError(said?.error?.message ?? request.statusText, request.status));
+			};
+			request.send(file);
+		});
 	}
 
 	static saveMission(
@@ -134,6 +171,16 @@ export class HarnessService {
 		}
 
 		return response.blob();
+	}
+
+	/** A link a phone's own downloader follows without the key: one file, for a few minutes. */
+	static async sentFileLink(conversationId: string, id: string): Promise<string> {
+		const { lien } = await apiFetch<{ lien: string }>(
+			`/harnais/envoi/billet?conversation=${encodeURIComponent(conversationId)}&id=${encodeURIComponent(id)}`,
+			{ method: 'POST' }
+		);
+
+		return serverUrl(lien);
 	}
 
 	static setPlace(mode: Place, minutes: number | null): Promise<PlaceState> {

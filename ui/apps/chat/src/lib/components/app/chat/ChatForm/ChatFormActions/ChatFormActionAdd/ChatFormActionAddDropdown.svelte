@@ -3,7 +3,7 @@
 	import * as DropdownMenu from '@ggml-org/llama-ui/ui/dropdown-menu';
 	import * as Tooltip from '@ggml-org/llama-ui/ui/tooltip';
 	import { cn } from '@ggml-org/llama-ui/utils';
-	import { Folder, MessageSquare, Paperclip, Plus } from '@lucide/svelte';
+	import { Folder, FolderInput, MessageSquare, Paperclip, Plus } from '@lucide/svelte';
 	import { ChatFormActionAddToolsRow } from '#lib/components/app/chat/index.ts';
 	import {
 		ATTACHMENT_MENU_TEXT,
@@ -15,6 +15,7 @@
 	import { useAttachmentMenu } from '#lib/hooks/use-attachment-menu.svelte.ts';
 	import { useToolsPanel } from '#lib/hooks/use-tools-panel.svelte.ts';
 	import { agentMode } from '#lib/stores/agent-mode.svelte.ts';
+	import { placeStore } from '#lib/stores/place.svelte.ts';
 
 	interface Props {
 		class?: string;
@@ -30,6 +31,7 @@
 	);
 
 	let dropdownOpen = $state(false);
+	let workshopInput: HTMLInputElement | undefined = $state();
 	// The system message action moves focus to the message editor, so the menu
 	// must not restore focus to the trigger on close
 	let suppressCloseAutoFocus = false;
@@ -50,11 +52,30 @@
 	);
 </script>
 
+<!-- outside the menu, which is gone by the time the files are picked -->
+<input
+	bind:this={workshopInput}
+	class="hidden"
+	data-slot="workshop-input"
+	multiple
+	onchange={(event) => {
+		const files = Array.from(event.currentTarget.files ?? []);
+
+		// cleared so the same file can be picked again
+		event.currentTarget.value = '';
+
+		if (files.length > 0) chatFormActions.onWorkshopFilesSelect?.(files);
+	}}
+	type="file"
+/>
+
 <div class="flex items-center gap-1 {className}">
 	<DropdownMenu.Root
 		bind:open={dropdownOpen}
 		onOpenChange={(open) => {
 			if (!open) return;
+
+			void placeStore.read();
 
 			chatFormActions.onAddMenuOpen?.();
 			// look for the MCP servers' tools again: one added since may not be connected yet
@@ -123,6 +144,17 @@
 					{/if}
 				</span>
 			</DropdownMenu.Item>
+
+			{#if chatFormActions.onWorkshopFilesSelect}
+				<DropdownMenu.Item
+					class="flex cursor-pointer items-center gap-2"
+					onclick={() => workshopInput?.click()}
+				>
+					<FolderInput class={ICON_CLASS_DEFAULT} />
+
+					<span>{ATTACHMENT_MENU_TEXT.WORKSHOP}</span>
+				</DropdownMenu.Item>
+			{/if}
 
 			<DropdownMenu.Item
 				class="flex cursor-pointer items-center gap-2"

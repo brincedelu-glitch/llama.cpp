@@ -53,7 +53,7 @@
 			return getFileTypeLabel(uploadedFile.type);
 		}
 
-		if (attachment) {
+		if (attachment && attachment.type !== AttachmentType.WORKSHOP) {
 			if ('mimeType' in attachment && attachment.mimeType) {
 				return getFileTypeLabel(attachment.mimeType);
 			}
@@ -67,6 +67,9 @@
 	});
 
 	let pdfProcessingMode = $derived.by(() => {
+		if (uploadedFile?.workshop || attachment?.type === AttachmentType.WORKSHOP)
+			return `Atelier${size ? ` · ${formatFileSize(size)}` : ''}`;
+
 		if (attachment?.type === AttachmentType.PDF) {
 			const pdfAttachment = attachment as DatabaseMessageExtraPdfFile;
 

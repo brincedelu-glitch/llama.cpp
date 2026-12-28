@@ -12,17 +12,26 @@ import {
 	MARKDOWN_LINK_TARGET_END,
 	MENTION_ATTACH_ERROR
 } from '#lib/constants/index.ts';
+import { FileTypeCategory } from '#lib/enums/index.ts';
 import { ReadMediaService } from '#lib/services/read-media.service.ts';
+import { placeStore } from '#lib/stores/place.svelte.ts';
 import { processFilesToChatUploaded } from '#lib/utils/browser-only.ts';
 import {
 	encodeFileLinkPath,
 	filterFilesByModalities,
 	getAttachableMimeTypeByExtension,
+	getFileTypeCategory,
+	getFileTypeCategoryByExtension,
 	isFileTypeSupported,
-	isFileTypeSupportedByModel
+	isFileTypeSupportedByModel,
+	isLikelyTextFile
 } from '#lib/utils/index.ts';
 import { SvelteSet } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
+
+const SAMPLE_BYTES = 8192;
+/** Past it, a picture or a sound only goes to the folder: the message would be too heavy. */
+const SHOWN_MAX_BYTES = 25 * 1024 * 1024;
 
 interface UseChatScreenFileUploadOptions {
 	capabilities: () => { hasVision: boolean; hasAudio: boolean; hasVideo: boolean };
@@ -55,7 +64,67 @@ export function useChatScreenFileUpload(options: UseChatScreenFileUploadOptions)
 	const isMentioned = (path: string) =>
 		messageText.includes(FILE_URI_PREFIX + encodeFileLinkPath(path) + MARKDOWN_LINK_TARGET_END);
 
+	const newId = () => Date.now().toString() + Math.random().toString(36).slice(2, 11);
+
+	/** Files for the folder the model works in; an image or a sound it can take is shown to it too. */
+	async function handleWorkshopFiles(files: File[]) {
+		const added: ChatUploadedFile[] = [];
+
+		for (const file of files) {
+			const category = getFileTypeCategory(file.type);
+			const isShown =
+				(category === FileTypeCategory.IMAGE || category === FileTypeCategory.AUDIO) &&
+				file.size <= SHOWN_MAX_BYTES &&
+				isFileTypeSupportedByModel(file.type, options.capabilities());
+			const [shown] = isShown
+				? await processFilesToChatUploaded([file], options.activeModelId() ?? undefined)
+				: [];
+
+			added.push(
+				shown
+					? // the file itself, not the copy made for the model
+						{ ...shown, original: file, workshop: true }
+					: { file, id: newId(), name: file.name, size: file.size, type: '', workshop: true }
+			);
+		}
+
+		uploadedFiles = [...uploadedFiles, ...added];
+	}
+
+	/** A file the message can't carry: neither text nor a kind the model takes. */
+	async function isUnreadable(file: File): Promise<boolean> {
+		const category =
+			getFileTypeCategory(file.type) ?? getFileTypeCategoryByExtension(file.name);
+
+		if (category === FileTypeCategory.TEXT || category === null) {
+			// a zip or a Word file says it in its first bytes
+			const start = await file.slice(0, SAMPLE_BYTES).text().catch(() => '');
+
+			return !isLikelyTextFile(start);
+		}
+
+		return !isFileTypeSupportedByModel(file.type, options.capabilities());
+	}
+
 	async function processFiles(files: File[], mentionPath?: string) {
+		if (!mentionPath) {
+			const unreadable: File[] = [];
+
+			for (const file of files) if (await isUnreadable(file)) unreadable.push(file);
+
+			if (unreadable.length > 0 && (placeStore.state || (await placeStore.read()))) {
+				await handleWorkshopFiles(unreadable);
+				toast.info(
+					unreadable.length === 1
+						? `« ${unreadable[0].name} » ne se lit pas dans un message : il ira dans l’atelier.`
+						: `${unreadable.length} fichiers ne se lisent pas dans un message : ils iront dans l’atelier.`
+				);
+				files = files.filter((file) => !unreadable.includes(file));
+
+				if (files.length === 0) return;
+			}
+		}
+
 		const generallySupported: File[] = [];
 		const generallyUnsupported: File[] = [];
 
@@ -161,6 +230,7 @@ export function useChatScreenFileUpload(options: UseChatScreenFileUploadOptions)
 		handleFileMention,
 		handleFileRemove,
 		handleFileUpload,
+		handleWorkshopFiles,
 		/** A mentioned file is still being read: the message waits for it before it is sent. */
 		get isReadingMention() {
 			return readingPaths.size > 0;

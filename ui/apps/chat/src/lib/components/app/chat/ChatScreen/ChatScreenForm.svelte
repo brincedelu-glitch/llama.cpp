@@ -20,6 +20,8 @@
 		onFileRemove?: (fileId: string) => void;
 		onFileMention?: (path: string) => void;
 		onFileUpload?: (files: File[]) => void;
+		/** Files picked for the folder the model works in. */
+		onWorkshopFiles?: (files: File[]) => void;
 		/** The message being written, on each change. Not the system message edited in its place. */
 		onMessageChange?: (message: string) => void;
 		onSend?: (
@@ -42,6 +44,7 @@
 		onMessageChange,
 		onSend,
 		onStop,
+		onWorkshopFiles,
 		uploadedFiles = $bindable([])
 	}: Props = $props();
 
@@ -280,6 +283,7 @@
 		onAttachmentRemove={(index) => (attachments = attachments.filter((_, i) => i !== index))}
 		onFileMention={isSystemMode ? undefined : onFileMention}
 		onFilesAdd={handleFilesAdd}
+		onWorkshopFilesAdd={onWorkshopFiles}
 		{onStop}
 		onSubmit={handleSubmit}
 		onSystemModeExit={() => exitSystemMode(true)}

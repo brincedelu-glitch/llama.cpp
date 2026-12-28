@@ -117,6 +117,16 @@ export interface DatabaseMessageExtraMcpResource {
 	mimeType?: string;
 }
 
+export interface DatabaseMessageExtraWorkshopFile {
+	type: AttachmentType.WORKSHOP;
+	name: string;
+	size?: number;
+	/** Where the model finds it in its own Linux. */
+	path: string;
+	/** The same file as Windows names it. */
+	pcPath: string;
+}
+
 export type DatabaseMessageExtra =
 	| DatabaseMessageExtraImageFile
 	| DatabaseMessageExtraTextFile
@@ -125,6 +135,7 @@ export type DatabaseMessageExtra =
 	| DatabaseMessageExtraPdfFile
 	| DatabaseMessageExtraMcpPrompt
 	| DatabaseMessageExtraMcpResource
+	| DatabaseMessageExtraWorkshopFile
 	| DatabaseMessageExtraLegacyContext;
 
 export interface DatabaseMessage {

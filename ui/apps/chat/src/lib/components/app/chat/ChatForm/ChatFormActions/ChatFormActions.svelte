@@ -21,6 +21,7 @@
 	import { useChatFormModel } from '#lib/hooks/use-chat-form-model.svelte.ts';
 	import { useShowContextGauge } from '#lib/hooks/use-context-gauge.svelte.ts';
 	import { contextStatsStore, deviceStore, toolsStore } from '#lib/stores/index.ts';
+	import { placeStore } from '#lib/stores/place.svelte.ts';
 	import { abbreviateWorkingDir } from '#lib/utils/index.ts';
 	import { cubicInOut } from 'svelte/easing';
 	import { fade, slide } from 'svelte/transition';
@@ -59,6 +60,7 @@
 		workingDirectory?: string | null;
 		onFileUpload?: () => void;
 		onFilesSelect?: (files: File[]) => void;
+		onWorkshopFilesSelect?: (files: File[]) => void;
 		onMicClick?: () => void;
 		onStop?: () => void;
 		/** Leaves system message mode: the button sits at the very left of the row. */
@@ -91,6 +93,7 @@
 		onToolsClick,
 		onWorkingDirectoryChange,
 		onWorkingDirectoryClick,
+		onWorkshopFilesSelect,
 		showAddButton = true,
 		showModelControls = true,
 		showModelSelector = true,
@@ -150,6 +153,10 @@
 		},
 		get onFilesSelect() {
 			return onFilesSelect;
+		},
+		get onWorkshopFilesSelect() {
+			// without the harness there is no folder to put them in
+			return placeStore.state ? onWorkshopFilesSelect : undefined;
 		},
 		get onFileUpload() {
 			return onFileUpload;

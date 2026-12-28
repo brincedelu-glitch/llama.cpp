@@ -93,6 +93,7 @@ export type {
 	DatabaseMessageExtraMcpPrompt,
 	DatabaseMessageExtraMcpResource,
 	DatabaseMessageExtraPdfFile,
+	DatabaseMessageExtraWorkshopFile,
 	DatabaseMessageExtraTextFile,
 	DatabaseMessageExtra,
 	DatabaseMessage,

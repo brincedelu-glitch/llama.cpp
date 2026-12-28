@@ -55,6 +55,10 @@ export interface ChatUploadedFile {
 	voice?: ChatUploadedVoice;
 	/** Path of the server file an `@` mention attached: the attachment lives as long as the mention. */
 	mentionPath?: string;
+	/** Goes to the folder the model works in; an image or a sound is shown to it as well. */
+	workshop?: boolean;
+	/** The file as picked, when `file` is a copy made for the model. */
+	original?: File;
 }
 
 /** What a voice message recorded in the chat form carries besides its WAV file. */
@@ -237,6 +241,8 @@ export interface AttachmentDisplayItemsOptions {
 export interface FileProcessingResult {
 	extras: DatabaseMessageExtra[];
 	emptyFiles: string[];
+	/** A file did not reach the folder the model works in: nothing is to be sent. */
+	isFailed?: true;
 }
 
 /**
@@ -399,6 +405,8 @@ export interface ChatFormActionsContext {
 	onFileUpload?: () => void;
 	/** Adds files picked outside the form's own file input, such as the camera or photo library. */
 	onFilesSelect?: (files: File[]) => void;
+	/** Adds files for the folder the model works in; set where the harness offers it. */
+	onWorkshopFilesSelect?: (files: File[]) => void;
 	onSystemPromptClick?: () => void;
 	/** Called as the + menu opens. */
 	onAddMenuOpen?: () => void;

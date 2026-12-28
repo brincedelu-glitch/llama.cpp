@@ -9,7 +9,9 @@ export enum AttachmentType {
 	MCP_RESOURCE = 'MCP_RESOURCE',
 	PDF = 'PDF',
 	TEXT = 'TEXT',
-	VIDEO = 'VIDEO'
+	VIDEO = 'VIDEO',
+	/** A file the harness put in the folder the model works in: only its path is in the message. */
+	WORKSHOP = 'ATELIER'
 }
 
 /**

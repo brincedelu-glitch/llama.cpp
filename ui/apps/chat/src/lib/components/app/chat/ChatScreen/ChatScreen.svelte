@@ -188,6 +188,9 @@
 			? await parseFilesToMessageExtras(plainFiles, activeModel.activeModelId ?? undefined)
 			: undefined;
 
+		// a file did not reach the workshop: the message stays in the form, with its files
+		if (result?.isFailed) return false;
+
 		if (result?.emptyFiles && result.emptyFiles.length > 0) {
 			emptyFileNames = result.emptyFiles;
 			showEmptyFileDialog = true;
@@ -473,6 +476,7 @@
 			onFileMention={fileUpload.handleFileMention}
 			onFileRemove={fileUpload.handleFileRemove}
 			onFileUpload={fileUpload.handleFileUpload}
+			onWorkshopFiles={fileUpload.handleWorkshopFiles}
 			onMessageChange={fileUpload.syncFileMentions}
 			onSend={handleSendMessage}
 			onStop={() => chatStore.stopGeneration()}

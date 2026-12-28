@@ -9,7 +9,7 @@
 
 import { charactersStore } from './characters.svelte';
 import { placeStore } from '#lib/stores/place.svelte.ts';
-import { SETTINGS_KEYS } from '#lib/constants/index.ts';
+import { SETTING_CONFIG_DEFAULT, SETTINGS_KEYS } from '#lib/constants/index.ts';
 import { MessageRole } from '#lib/enums/index.ts';
 import {
 	ConversationSyncService,
@@ -45,7 +45,17 @@ import { toast } from 'svelte-sonner';
 const KIND: Record<RowRef['table'], SyncKind> = { conversations: 'c', groups: 'g', messages: 'm' };
 const TABLE = { c: 'conversations', g: 'groups', m: 'messages' } as const;
 /** The settings every device shares */
-const SHARED_SETTINGS = [SETTINGS_KEYS.SYSTEM_MESSAGE] as const;
+const SHARED_SETTINGS = [
+	SETTINGS_KEYS.SYSTEM_MESSAGE,
+	// what the model reads must be the same from every device, or it reads the conversation again
+	SETTINGS_KEYS.EXCLUDE_REASONING_FROM_CONTEXT,
+	SETTINGS_KEYS.MAX_IMAGE_RESOLUTION,
+	SETTINGS_KEYS.AGENTIC_MAX_TURNS,
+	SETTINGS_KEYS.AGENTIC_AUTO_COMPACT,
+	SETTINGS_KEYS.AGENTIC_AUTO_COMPACT_BUDGET_PERCENT,
+	SETTINGS_KEYS.COMPACTION_PROMPT,
+	SETTINGS_KEYS.COMPACTION_PRESERVED_STEPS
+] as const;
 const PUSH_DELAY_MS = 250;
 const PUSH_RETRY_MS = 5000;
 const PUSH_CHARS = 4_000_000;
@@ -226,8 +236,11 @@ class ConversationSyncStore {
 	private applySetting(key: string, value: unknown): void {
 		const known = SHARED_SETTINGS.find((shared) => shared === key);
 
-		if (known && typeof value === 'string' && settingsStore.config[known] !== value)
-			settingsStore.updateConfig(known, value);
+		if (!known || settingsStore.config[known] === value) return;
+
+		// a field left empty is '' whatever its kind
+		if (value === '' || typeof value === typeof (SETTING_CONFIG_DEFAULT[known] ?? ''))
+			settingsStore.updateConfig(known, value as never);
 	}
 
 	private async ask(
@@ -615,11 +628,13 @@ class ConversationSyncStore {
 		if (value && known?.hash !== textHash(JSON.stringify(value))) this.touch({ id: key, kind: 'r' });
 	}
 
-	/** Undefined for a setting nobody has filled in here. */
+	/** Undefined for a setting nobody has changed here. */
 	private settingRow(key: string): Record<string, unknown> | undefined {
-		const valeur = settingsStore.config[key as (typeof SHARED_SETTINGS)[number]] ?? '';
+		const known = key as (typeof SHARED_SETTINGS)[number];
+		const valeur = settingsStore.config[known] ?? '';
+		const isDefault = valeur === '' || valeur === SETTING_CONFIG_DEFAULT[known];
 
-		return valeur === '' && !this.state.has(syncKey('r', key)) ? undefined : { valeur };
+		return isDefault && !this.state.has(syncKey('r', key)) ? undefined : { valeur };
 	}
 
 	/** Brings the screen in line with the rows that came. */

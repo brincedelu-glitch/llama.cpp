@@ -6,6 +6,7 @@
 	import ChatAttachmentsPreviewCurrentItemUnavailable from './ChatAttachmentsPreviewCurrentItemUnavailable.svelte';
 	import ChatAttachmentsPreviewCurrentItemVideo from './ChatAttachmentsPreviewCurrentItemVideo.svelte';
 	import { FileIcon, FileText, Image, Music, Video } from '@lucide/svelte';
+	import { AttachmentType } from '#lib/enums/index.ts';
 	import type { ChatAttachmentDisplayItem } from '#lib/types/index.ts';
 
 	interface Props {
@@ -72,7 +73,12 @@
 		{:else if isVideo}
 			<ChatAttachmentsPreviewCurrentItemVideo {currentItem} {videoSrc} />
 		{:else if isUnavailable}
-			<ChatAttachmentsPreviewCurrentItemUnavailable {IconComponent} />
+			<ChatAttachmentsPreviewCurrentItemUnavailable
+				{IconComponent}
+				note={currentItem.attachment?.type === AttachmentType.WORKSHOP
+					? `Dans l’atelier : ${currentItem.attachment.pcPath}`
+					: undefined}
+			/>
 		{/if}
 	{/key}
 {/if}

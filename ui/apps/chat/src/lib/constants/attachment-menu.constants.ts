@@ -86,7 +86,9 @@ export const ATTACHMENT_MENU_TEXT = {
 	SYSTEM_MESSAGE: 'System Message',
 	TOOLS: 'Tools',
 	TOOLS_FAILED: 'Failed to load tools',
-	WORKING_DIRECTORY: 'Working directory'
+	WORKING_DIRECTORY: 'Working directory',
+	/** Any file, put in the folder the model works in. */
+	WORKSHOP: 'Déposer dans l’atelier'
 } as const;
 
 /** Modality labels behind the file-upload row's enabled-when flags, both surfaces. */

@@ -110,6 +110,8 @@
 		/** A file was picked with an `@` mention, by its path on the server. */
 		onFileMention?: (path: string) => void;
 		onFilesAdd?: (files: File[]) => void;
+		/** Files picked for the folder the model works in; without it the + menu does not offer it. */
+		onWorkshopFilesAdd?: (files: File[]) => void;
 		onStop?: () => void;
 		onSubmit?: () => void;
 		onSystemPromptClick?: (draft: { message: string; files: ChatUploadedFile[] }) => void;
@@ -132,6 +134,7 @@
 		onAttachmentRemove,
 		onFileMention,
 		onFilesAdd,
+		onWorkshopFilesAdd,
 		onStop,
 		onSubmit,
 		onSystemModeExit,
@@ -1185,6 +1188,7 @@
 							onAddMenuOpen={() => (isToolsPanelOpen = false)}
 							onFileUpload={handleFileUpload}
 							onFilesSelect={handleFileSelect}
+							onWorkshopFilesSelect={systemMode ? undefined : onWorkshopFilesAdd}
 							onMicClick={handleMicClick}
 							{onStop}
 							onSystemModeExit={systemMode ? onSystemModeExit : undefined}
