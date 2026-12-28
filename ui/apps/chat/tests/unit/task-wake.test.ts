@@ -28,6 +28,7 @@ const wake = message({
 describe('task wake', () => {
 	it('reads back what it wrote, whatever the command printed', () => {
 		expect(parseTaskWake(wake.content)).toEqual({
+			agent: null,
 			exitCode: '2',
 			name: 'cmake --build build --target llama-server',
 			time: '2 min 10 s'

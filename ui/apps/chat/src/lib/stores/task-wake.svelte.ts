@@ -22,7 +22,7 @@ import { sleep } from '#lib/utils/sleep.ts';
 import {
 	formatTaskWake,
 	knowsTaskEnded,
-	TASK_WAKE_OUTPUT_CHARS,
+	wakeOutputChars,
 	wakesInARow
 } from '#lib/utils/task-wake.ts';
 import { toast } from 'svelte-sonner';
@@ -176,7 +176,7 @@ class TaskWakeStore {
 				return;
 			}
 
-			const from = Math.max(0, (task.offset ?? 0) - TASK_WAKE_OUTPUT_CHARS);
+			const from = Math.max(0, (task.offset ?? 0) - 2 * wakeOutputChars(task));
 			const output = await BackgroundTasksService.output(conversationId, task.id, from).then(
 				(read) => read.output,
 				() => ''

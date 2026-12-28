@@ -2,7 +2,7 @@
 	import { gardienStore } from '#lib/stores/gardien.svelte.ts';
 	import { openGardien } from '#lib/utils/open-gardien.ts';
 	import { Button } from '@ggml-org/llama-ui/ui/button';
-	import { Settings, SquarePen } from '@lucide/svelte';
+	import { Power, Settings, SquarePen } from '@lucide/svelte';
 	import {
 		ActionIcon,
 		DialogConversationArchive,
@@ -778,6 +778,20 @@
 							}}
 							size="lg"
 						/>
+
+						{#if gardienStore.isThere}
+							<ActionIcon
+								ariaLabel="Le gardien"
+								class="matte-key size-12 rounded-full! bg-card! hover:bg-card! dark:bg-muted-foreground/15! dark:hover:bg-muted-foreground/15!"
+								icon={Power}
+								iconSize="size-5"
+								onclick={() => {
+									hapticTap();
+									handleSidebarAction(SidebarAction.GARDIEN);
+								}}
+								size="lg"
+							/>
+						{/if}
 
 						<!-- the sidebar's main action, so the one primary key on it -->
 						<Button

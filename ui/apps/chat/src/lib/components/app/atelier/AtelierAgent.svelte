@@ -17,7 +17,8 @@
 	let { agent }: Props = $props();
 
 	const AT_END_PX = 40;
-	const WHO = { gemma: 'Sa mission', maison: 'La maison', william: 'Toi' };
+	const TELL = 'dire_a_gemma';
+	const WHO = { gemma: 'Gemma', maison: 'La maison', william: 'Toi' };
 	const STATES = {
 		arrete: 'Arrêté',
 		attend: 'Attend son tour',
@@ -150,18 +151,25 @@
 				{/if}
 
 				{#each message.tool_calls ?? [] as call (call.id)}
-					<details class="text-muted-foreground" data-slot="agent-tool">
-						<summary class="flex cursor-pointer list-none items-start gap-2 text-caption">
-							<Wrench class="mt-0.5 size-3.5 shrink-0" />
-							<span class="line-clamp-2 min-w-0 break-words"
-								>{call.function.name} {subject(call)}</span
-							>
-						</summary>
-						<pre
-							class="mt-1 max-h-60 overflow-auto rounded-md bg-muted/40 p-2 text-caption break-words whitespace-pre-wrap">{results.get(
-								call.id
-							) ?? 'En cours'}</pre>
-					</details>
+					{#if call.function.name === TELL && subject(call)}
+						<div class="mr-6 rounded-lg border border-border/60 p-2" data-slot="agent-tells">
+							<p class="text-caption text-muted-foreground">{agent.nom}, à Gemma</p>
+							<p class="text-body-sm break-words whitespace-pre-wrap">{subject(call)}</p>
+						</div>
+					{:else}
+						<details class="text-muted-foreground" data-slot="agent-tool">
+							<summary class="flex cursor-pointer list-none items-start gap-2 text-caption">
+								<Wrench class="mt-0.5 size-3.5 shrink-0" />
+								<span class="line-clamp-2 min-w-0 break-words"
+									>{call.function.name} {subject(call)}</span
+								>
+							</summary>
+							<pre
+								class="mt-1 max-h-60 overflow-auto rounded-md bg-muted/40 p-2 text-caption break-words whitespace-pre-wrap">{results.get(
+									call.id
+								) ?? 'En cours'}</pre>
+						</details>
+					{/if}
 				{/each}
 			{/if}
 		{/each}
