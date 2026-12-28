@@ -13,6 +13,7 @@
 	import { ActionIcon } from '#lib/components/app/index.ts';
 	import { SETTINGS_KEYS } from '#lib/constants/index.ts';
 	import { settingsStore } from '#lib/stores/index.ts';
+	import { leadInClip, leadInSeconds, withLeadIn } from '#lib/utils/speech-lead-in.ts';
 	import { Loader2, Pause, Play, Volume2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 
@@ -28,6 +29,10 @@
 	let audioEl: HTMLAudioElement | null = null;
 	let objectUrl: string | null = null;
 	let abortController: AbortController | null = null;
+	// Plays the lead-in while the first sentence is being made, so that wait is not lost.
+	let wakeEl: HTMLAudioElement | null = null;
+	let wakeUrl: string | null = null;
+	let wakeStartedAt = 0;
 	// Bumped on every reset, so a read-aloud loop still running can tell it was cancelled.
 	let playbackRun = 0;
 	// True while audioEl holds a clip that has not finished yet (false while waiting for
@@ -39,6 +44,8 @@
 	// Longest group of sentences sent in each request: the first chunk is one sentence,
 	// then the chunks grow, so each one is ready before the one playing has ended.
 	const CHUNK_LIMITS = [0, 100, 200, 300];
+	// Going from the lead-in clip to the voice can swallow a few samples again.
+	const MIN_LEAD_IN_SECONDS = 0.2;
 
 	let engine = $derived(String(settingsStore.config[SETTINGS_KEYS.TTS_ENGINE] ?? 'browser'));
 	let serverUrl = $derived(
@@ -106,13 +113,47 @@
 		if ('mediaSession' in navigator) navigator.mediaSession.playbackState = state;
 	}
 
+	function startWake(seconds: number) {
+		if (seconds <= 0) return;
+
+		wakeStartedAt = 0;
+		wakeUrl = URL.createObjectURL(leadInClip(seconds));
+		wakeEl = new Audio(wakeUrl);
+		wakeEl.loop = true;
+		wakeEl.onplaying = () => {
+			wakeStartedAt ||= performance.now();
+		};
+		// Not playing it only means the whole lead-in goes in front of the voice.
+		wakeEl.play().catch(() => undefined);
+	}
+
+	function stopWake() {
+		wakeEl?.pause();
+		wakeEl = null;
+
+		if (wakeUrl) URL.revokeObjectURL(wakeUrl);
+		wakeUrl = null;
+	}
+
+	// What is left of the lead-in once the voice is there.
+	function remainingLeadIn(seconds: number): number {
+		if (seconds <= 0) return 0;
+
+		const played = wakeStartedAt ? (performance.now() - wakeStartedAt) / 1000 : 0;
+
+		return Math.max(seconds - played, MIN_LEAD_IN_SECONDS);
+	}
+
 	function cleanupAudio() {
+		stopWake();
+
 		if (audioEl) {
 			audioEl.pause();
 			audioEl.onended = null;
 			audioEl.onerror = null;
 			audioEl.onpause = null;
 			audioEl.onplay = null;
+			audioEl.onplaying = null;
 			audioEl = null;
 		}
 
@@ -274,6 +315,8 @@
 			isPaused = false;
 			setMediaSessionPlaybackState('playing');
 		};
+		// The lead-in goes on until the voice's own clip is really playing.
+		audioEl.onplaying = stopWake;
 
 		if ('mediaSession' in navigator) {
 			navigator.mediaSession.metadata = new MediaMetadata({
@@ -283,6 +326,13 @@
 			navigator.mediaSession.setActionHandler('play', resumePlayback);
 			navigator.mediaSession.setActionHandler('pause', pausePlayback);
 		}
+
+		const leadIn = leadInSeconds(
+			settingsStore.config[SETTINGS_KEYS.TTS_LEAD_IN],
+			matchMedia('(pointer: coarse)').matches
+		);
+
+		startWake(leadIn);
 
 		// The server synthesises one request at a time anyway, so the chunks are fetched
 		// one after another, in the background, while the earlier ones are playing.
@@ -300,8 +350,10 @@
 		}
 
 		try {
-			for (const clip of clips) {
-				const blob = await clip;
+			for (const [index, clip] of clips.entries()) {
+				let blob = await clip;
+
+				if (index === 0) blob = await withLeadIn(blob, remainingLeadIn(leadIn));
 
 				if (run !== playbackRun) return;
 

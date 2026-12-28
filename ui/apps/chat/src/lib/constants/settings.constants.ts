@@ -555,6 +555,14 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 					{ label: '日本語', value: 'ja' }
 				],
 				type: SettingsFieldType.SELECT
+			},
+			{
+				defaultValue: '',
+				help: 'Seconds of silence before the Supertonic voice, for a car or a Bluetooth speaker that swallows the first words while it wakes up. Leave it empty for 1.5 on a phone and none on a computer. Kept on this device.',
+				key: SETTINGS_KEYS.TTS_LEAD_IN,
+				label: 'Silence before reading aloud',
+				placeholder: 'Automatic',
+				type: SettingsFieldType.INPUT
 			}
 		],
 		slug: SETTINGS_SECTION_SLUGS.VOICE,
@@ -958,16 +966,16 @@ function getAllSettings(): SettingsEntry[] {
 
 /** Flat config object stored in localStorage. */
 /** Flat config object stored in localStorage. */
-	export const SETTING_CONFIG_DEFAULT: Record<string, SettingsConfigValue> = {
-		...(Object.fromEntries(getAllSettings().map((s) => [s.key, s.defaultValue])) as Record<
-			string,
-			SettingsConfigValue
-		>),
-		// a data: URL, set from the file picker in SettingsAssistantAvatar; kept out of the
-		// generic field registry since it has no field type of its own (an upload, not a
-		// checkbox/text/select), so it sits here next to the fields built from that registry
-		[SETTINGS_KEYS.ASSISTANT_AVATAR]: ''
-	};
+export const SETTING_CONFIG_DEFAULT: Record<string, SettingsConfigValue> = {
+	...(Object.fromEntries(getAllSettings().map((s) => [s.key, s.defaultValue])) as Record<
+		string,
+		SettingsConfigValue
+	>),
+	// a data: URL, set from the file picker in SettingsAssistantAvatar; kept out of the
+	// generic field registry since it has no field type of its own (an upload, not a
+	// checkbox/text/select), so it sits here next to the fields built from that registry
+	[SETTINGS_KEYS.ASSISTANT_AVATAR]: ''
+};
 
 /** Help text for every setting (including non-UI). */
 export const SETTING_CONFIG_INFO: Record<string, string> = Object.fromEntries(

@@ -96,6 +96,7 @@ export const SETTINGS_KEYS = {
 	VOICE_AUTO_GAIN: 'voiceAutoGain',
 	TTS_ENGINE: 'ttsEngine',
 	TTS_LANG: 'ttsLang',
+	TTS_LEAD_IN: 'ttsLeadIn',
 	TTS_SERVER_URL: 'ttsServerUrl',
 	TTS_VOICE: 'ttsVoice',
 	VOICE_BOOST: 'voiceBoost',
