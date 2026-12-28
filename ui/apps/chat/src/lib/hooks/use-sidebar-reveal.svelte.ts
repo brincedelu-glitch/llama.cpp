@@ -9,6 +9,7 @@ import {
 	SIDEBAR_REVEAL_SWIPE_PX,
 	THEME_COLOR_OWNERS
 } from '#lib/constants/index.ts';
+import { atelierStore } from '#lib/stores/atelier.svelte.ts';
 import { deviceStore, uiStore } from '#lib/stores/index.ts';
 import { hapticTap, removeThemeColor, remToPx, syncThemeColor } from '#lib/utils/index.ts';
 import { untrack } from 'svelte';
@@ -21,6 +22,8 @@ interface RevealGesture {
 	pointerId: number;
 	wasExpanded: boolean;
 	locked: boolean;
+	/** Heads left on a closed sidebar: it opens the workshop, which slides in from the right. */
+	isForWorkshop: boolean;
 	/** Started away from the left edge, so it takes a longer swipe to open the sidebar. */
 	isAnywhere: boolean;
 	lastX: number;
@@ -79,11 +82,14 @@ function visibleHeight(): number {
 	return Math.max(window.innerHeight, screenHeight);
 }
 
+/** A leftward swipe this long opens the workshop, or a flick. */
+const WORKSHOP_SWIPE_PX = 56;
+
 /**
  * Phone sidebar reveal: a horizontal drag on the page slides it aside to uncover the sidebar.
  * A drag from the left edge opens it, as does a longer rightward swipe from anywhere else, which
  * stays clear of the browser's own edge swipe for back and forward. A drag or tap on the page
- * closes it.
+ * closes it. A leftward swipe opens the workshop, where there is one.
  */
 export function useSidebarReveal() {
 	/** Live page offset in px while a finger drags it, null when the store drives it. */
@@ -197,7 +203,9 @@ export function useSidebarReveal() {
 				const dx = touch.clientX - gesture.startX;
 				const dy = touch.clientY - gesture.startY;
 
-				if (dx <= 0 || Math.abs(dx) <= Math.abs(dy)) return;
+				if (dx === 0 || Math.abs(dx) <= Math.abs(dy)) return;
+
+				if (dx < 0 && !atelierStore.isAvailable) return;
 			}
 
 			event.preventDefault();
@@ -224,6 +232,7 @@ export function useSidebarReveal() {
 
 		gesture = {
 			isAnywhere,
+			isForWorkshop: false,
 			lastTime: event.timeStamp,
 			lastX: event.clientX,
 			locked: false,
@@ -251,16 +260,20 @@ export function useSidebarReveal() {
 			// from anywhere must also lean sideways, as a slanted scroll is not a swipe
 			const verticalShare = gesture.isAnywhere ? 1.5 : 1;
 
-			if (Math.abs(dy) * verticalShare > Math.abs(dx) || (!gesture.wasExpanded && dx < 0)) {
+			const isLeftward = !gesture.wasExpanded && dx < 0;
+			const canOpenWorkshop = gesture.isAnywhere && atelierStore.isAvailable;
+
+			if (Math.abs(dy) * verticalShare > Math.abs(dx) || (isLeftward && !canOpenWorkshop)) {
 				gesture = null;
 
 				return;
 			}
 
 			gesture.locked = true;
+			gesture.isForWorkshop = isLeftward;
 
 			// the page follows the finger from here, rather than jumping by the swipe so far
-			if (gesture.isAnywhere) {
+			if (gesture.isAnywhere && !isLeftward) {
 				gesture.startX = event.clientX;
 				dx = 0;
 			}
@@ -275,6 +288,8 @@ export function useSidebarReveal() {
 		gesture.lastX = event.clientX;
 		gesture.lastTime = event.timeStamp;
 
+		if (gesture.isForWorkshop) return;
+
 		const max = revealPx();
 		const start = gesture.wasExpanded ? max : 0;
 
@@ -284,7 +299,7 @@ export function useSidebarReveal() {
 	function handlePointerEnd(event: PointerEvent) {
 		if (!gesture || event.pointerId !== gesture.pointerId) return;
 
-		const { locked, velocity, wasExpanded } = gesture;
+		const { isForWorkshop, lastX, locked, startX, velocity, wasExpanded } = gesture;
 
 		gesture = null;
 
@@ -299,6 +314,22 @@ export function useSidebarReveal() {
 		}
 
 		suppressClick = true;
+
+		if (isForWorkshop) {
+			const isFlick = velocity <= -SIDEBAR_REVEAL_FLING_PX_PER_MS;
+
+			// a finger that came back changed its mind
+			if (
+				event.type === 'pointerup' &&
+				velocity <= 0 &&
+				(isFlick || startX - lastX >= WORKSHOP_SWIPE_PX)
+			) {
+				atelierStore.isDrawerOpen = true;
+				hapticTap();
+			}
+
+			return;
+		}
 
 		if (dragOffset !== null && event.type === 'pointerup') {
 			// a flick settles the way it was heading; otherwise a short pull is enough to move it

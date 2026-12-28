@@ -38,6 +38,13 @@
 		if (hasAtelier) return placeStore.watch();
 	});
 
+	// what a swipe on the page may open
+	$effect(() => {
+		store.isAvailable = hasAtelier;
+
+		return () => (store.isAvailable = false);
+	});
+
 	function toggleAtelier() {
 		if (opened !== 'atelier' && charactersStore.isOpen) {
 			charactersStore.setOpen(false);
@@ -99,7 +106,9 @@
 				<Drawer.Header>
 					<Drawer.Title class="text-center">Personnages</Drawer.Title>
 
-					<Drawer.Description class="sr-only">Tes personnages et leurs conversations</Drawer.Description>
+					<Drawer.Description class="sr-only"
+						>Tes personnages et leurs conversations</Drawer.Description
+					>
 				</Drawer.Header>
 
 				<div class="flex h-[75dvh] flex-col px-4 pb-6"><PersonnagesPanel /></div>
@@ -108,15 +117,20 @@
 	{/if}
 
 	{#if hasAtelier}
-		<Drawer.Root bind:open={store.isDrawerOpen}>
-			<Drawer.Content>
+		<!-- from the side the swipe comes from; a swipe back to the right closes it -->
+		<Drawer.Root bind:open={store.isDrawerOpen} direction="right" shouldScaleBackground={false}>
+			<Drawer.Content class="w-[88vw]! max-w-sm pt-[env(safe-area-inset-top)]">
 				<Drawer.Header>
-					<Drawer.Title class="flex items-center justify-center gap-3">Atelier <AtelierStatus /></Drawer.Title>
+					<Drawer.Title class="flex items-center justify-center gap-3"
+						>Atelier <AtelierStatus /></Drawer.Title
+					>
 
-					<Drawer.Description class="sr-only">Ce que fait le modèle, et l'état du PC</Drawer.Description>
+					<Drawer.Description class="sr-only"
+						>Ce que fait le modèle, et l'état du PC</Drawer.Description
+					>
 				</Drawer.Header>
 
-				<div class="flex h-[70dvh] flex-col px-4 pb-6"><AtelierPanel /></div>
+				<div class="flex min-h-0 flex-1 flex-col px-4 pb-6"><AtelierPanel /></div>
 			</Drawer.Content>
 		</Drawer.Root>
 	{/if}

@@ -28,6 +28,8 @@ function loadOpen(): boolean {
 }
 
 class AtelierStore {
+	/** The page on screen has a workshop. */
+	isAvailable = $state(false);
 	/** The phone's drawer, closed on every visit. */
 	isDrawerOpen = $state(false);
 	isMachineOpen = $state(false);
@@ -68,7 +70,8 @@ class AtelierStore {
 		try {
 			const mission = await HarnessService.mission(conversationId);
 
-			if (this.missionOf === conversationId && Array.isArray(mission?.liste)) this.mission = mission;
+			if (this.missionOf === conversationId && Array.isArray(mission?.liste))
+				this.mission = mission;
 		} catch (error) {
 			this.noticeAbsence(error);
 		}
