@@ -1,5 +1,6 @@
 import { ToolSource } from '#lib/enums/index.ts';
 import { mcpStore } from '#lib/extensions/mcp/stores/index.svelte.ts';
+import { agentsStore } from '#lib/stores/agents.svelte.ts';
 import { toolsStore } from '#lib/stores/tools.svelte.ts';
 import { untrack } from 'svelte';
 
@@ -33,6 +34,11 @@ export function startHealthChecks(): () => void {
 				});
 			}
 			const serversWithUrls = mcpServers.filter((s) => s.url.trim());
+
+			// the harness reaches the same ones for its agents, but never with a key of the user's
+			untrack(() =>
+				agentsStore.shareSearch(serversWithUrls.filter((s) => !s.headers).map((s) => s.url.trim()))
+			);
 
 			if (serversWithUrls.length > 0) {
 				untrack(() => {

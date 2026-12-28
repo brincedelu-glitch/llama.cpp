@@ -7,6 +7,7 @@
  * comparing every row with what was last agreed on, once per page load.
  */
 
+import { agentsStore } from '#lib/stores/agents.svelte.ts';
 import { charactersStore } from './characters.svelte';
 import { placeStore } from '#lib/stores/place.svelte.ts';
 import { SETTING_CONFIG_DEFAULT, SETTINGS_KEYS } from '#lib/constants/index.ts';
@@ -521,6 +522,10 @@ class ConversationSyncStore {
 				break;
 			case 'la ?':
 				void this.tell();
+
+				break;
+			case 'agents':
+				agentsStore.changed(event);
 
 				break;
 			case 'bulle':

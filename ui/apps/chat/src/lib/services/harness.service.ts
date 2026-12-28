@@ -72,6 +72,53 @@ export interface Mission {
 	texte: string;
 }
 
+/** Another run of the model, given one mission: it reads and searches, and reports back. */
+export interface Agent {
+	compteOutils: number;
+	debut: number;
+	etat: 'arrete' | 'attend' | 'fini' | 'rate' | 'travaille';
+	/** What it is doing, as its tool and what it acts on; empty once it has ended. */
+	fait: string;
+	fin: number | null;
+	id: number;
+	/** What its memory holds, and how much it may, in tokens. */
+	jetons: number;
+	jetonsMax: number;
+	mission: string;
+	nom: string;
+	/** What went wrong; empty when nothing did. */
+	souci: string;
+	/** The background tasks it ran as, one for each mission. */
+	taches: number[];
+}
+
+export interface AgentMessage {
+	content: string;
+	/** Who wrote a user message: the model that sent it, the user, or the harness. */
+	qui?: 'gemma' | 'maison' | 'william';
+	reasoning_content?: string;
+	role: 'assistant' | 'tool' | 'user';
+	t: number;
+	tool_call_id?: string;
+	tool_calls?: { function: { arguments: string; name: string }; id: string }[];
+}
+
+export interface AgentDetail extends Agent {
+	/** What it is writing right now. */
+	enCours: { contenu: string; pensee: string } | null;
+	messages: AgentMessage[];
+	rapport: string;
+}
+
+export interface AgentsState {
+	/** How many the user allows at once; 0, the model does not know of them. */
+	max: number;
+	/** How many conversations the engine holds at once. */
+	places: number;
+	/** How many search servers they can reach. */
+	recherche: number;
+}
+
 export interface WorkshopFile {
 	chemin: string;
 	nom: string;
@@ -82,7 +129,39 @@ export interface WorkshopFile {
 const missionPath = (conversationId: string) =>
 	`/harnais/mission?conversation=${encodeURIComponent(conversationId)}`;
 
+const agentPath = (conversationId: string, id: number) =>
+	`/harnais/agent?conversation=${encodeURIComponent(conversationId)}&id=${id}`;
+
 export class HarnessService {
+	static agent(conversationId: string, id: number): Promise<AgentDetail> {
+		return apiFetch<AgentDetail>(agentPath(conversationId, id), { authOnly: true });
+	}
+
+	static agents(conversationId: string): Promise<AgentsState & { agents: Agent[] }> {
+		return apiFetch(`/harnais/agents?conversation=${encodeURIComponent(conversationId)}`, {
+			authOnly: true
+		});
+	}
+
+	static setAgents(change: { max?: number; serveurs?: string[] }): Promise<AgentsState> {
+		return apiFetch<AgentsState>('/harnais/agents', {
+			body: JSON.stringify(change),
+			method: 'POST'
+		});
+	}
+
+	/** Writes to an agent, or stops it. */
+	static tellAgent(
+		conversationId: string,
+		id: number,
+		what: { arreter: true } | { texte: string }
+	): Promise<AgentDetail> {
+		return apiFetch<AgentDetail>(agentPath(conversationId, id), {
+			body: JSON.stringify(what),
+			method: 'POST'
+		});
+	}
+
 	static closeProgram(
 		{ nom, processus }: MachineProgram,
 		forcer: boolean

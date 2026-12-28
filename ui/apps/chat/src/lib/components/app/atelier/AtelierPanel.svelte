@@ -1,11 +1,19 @@
 <script lang="ts">
 	// What the model is doing and has done in this conversation, and the PC it does it on.
+	import AtelierAgent from './AtelierAgent.svelte';
+	import AtelierAgents from './AtelierAgents.svelte';
 	import AtelierMachine from './AtelierMachine.svelte';
 	import AtelierMission from './AtelierMission.svelte';
 	import AtelierPlace from './AtelierPlace.svelte';
 	import { Button } from '@ggml-org/llama-ui/ui/button';
 	import { Check, CircleDashed, LoaderCircle } from '@lucide/svelte';
-	import { agenticStore, backgroundTasksStore, chatStore, conversationsStore } from '#lib/stores/index.ts';
+	import {
+		agenticStore,
+		backgroundTasksStore,
+		chatStore,
+		conversationsStore
+	} from '#lib/stores/index.ts';
+	import { agentsStore } from '#lib/stores/agents.svelte.ts';
 	import { atelierStore } from '#lib/stores/atelier.svelte.ts';
 	import type { DatabaseMessage } from '#lib/types/index.ts';
 	import { atelierSteps } from '#lib/utils/atelier-steps.ts';
@@ -32,7 +40,8 @@
 			steps.filter((s) => s.result !== undefined).map((s) => ({ arguments: s.args, name: s.name }))
 		).modified
 	);
-	const tasks = $derived(backgroundTasksStore.tasks);
+	// an agent runs as a task too, and has its own card
+	const tasks = $derived(backgroundTasksStore.tasks.filter(({ id }) => !agentsStore.isAgent(id)));
 
 	const doneCount = $derived(steps.filter((s) => s.result !== undefined).length);
 
@@ -58,83 +67,116 @@
 		void atelierStore.readMission(id);
 	});
 
+	$effect(() => void agentsStore.follow(id));
+
 	function handleScroll() {
 		if (list) atEnd = list.scrollHeight - list.clientHeight - list.scrollTop < AT_END_PX;
 	}
 </script>
 
-<div class="flex min-h-0 flex-1 flex-col gap-4 text-foreground">
-	<AtelierPlace />
+{#if agentsStore.opened}
+	<AtelierAgent agent={agentsStore.opened} />
+{:else}
+	<div class="flex min-h-0 flex-1 flex-col gap-4 text-foreground">
+		<AtelierPlace />
 
-	<AtelierMachine />
+		<AtelierMachine />
 
-	<AtelierMission />
+		<AtelierMission />
 
-	{#if tasks.length > 0}
-		<section class="flex max-h-28 shrink-0 flex-col gap-1 overflow-y-auto">
-			<div class="flex items-center justify-between">
-				<h3 class="text-label">Tâches de fond</h3>
+		<AtelierAgents />
 
-				<Button onclick={() => (backgroundTasksStore.dialogOpen = true)} size="xs" variant="ghost">
-					Voir
-				</Button>
-			</div>
+		{#if tasks.length > 0}
+			<section class="flex max-h-28 shrink-0 flex-col gap-1 overflow-y-auto">
+				<div class="flex items-center justify-between">
+					<h3 class="text-label">Tâches de fond</h3>
 
-			{#each tasks as task (task.id)}
-				<p class="truncate text-body-sm text-muted-foreground" title={task.command}>
-					{task.description || task.command}
-				</p>
-			{/each}
-		</section>
-	{/if}
+					<Button
+						onclick={() => (backgroundTasksStore.dialogOpen = true)}
+						size="xs"
+						variant="ghost"
+					>
+						Voir
+					</Button>
+				</div>
 
-	{#if modified.length > 0}
-		<section class="flex max-h-28 shrink-0 flex-col gap-1 overflow-y-auto">
-			<h3 class="text-label">Fichiers changés</h3>
-
-			{#each modified as path (path)}
-				<!-- the end of a path says the most -->
-				<p class="truncate text-left font-mono text-caption text-muted-foreground [direction:rtl]" title={path}>
-					<bdi>{path}</bdi>
-				</p>
-			{/each}
-		</section>
-	{/if}
-
-	<section class="flex min-h-32 flex-1 flex-col gap-1">
-		<h3 class="text-label">Étapes{steps.length > 0 ? ` (${steps.length})` : ''}</h3>
-
-		<div bind:this={list} class="-mr-2 min-h-0 flex-1 overflow-y-auto overscroll-contain pr-2" data-slot="atelier-steps" onscroll={handleScroll}>
-		{#if !showAll && steps.length > SHOWN_STEPS}
-			<Button class="self-start" onclick={() => ((atEnd = false), (showAll = true))} size="xs" variant="ghost">
-				Voir les {steps.length - SHOWN_STEPS} plus anciennes
-			</Button>
+				{#each tasks as task (task.id)}
+					<p class="truncate text-body-sm text-muted-foreground" title={task.command}>
+						{task.description || task.command}
+					</p>
+				{/each}
+			</section>
 		{/if}
 
-		{#each shown as step (step.id)}
-			<details class="group" data-slot="atelier-step">
-				<summary class="flex cursor-pointer list-none items-start gap-2 rounded-md py-1 hover:bg-muted/50">
-					{#if step.running}
-						<LoaderCircle class="mt-0.5 size-icon-sm shrink-0 animate-spin" />
-					{:else if step.result === undefined}
-						<CircleDashed class="mt-0.5 size-icon-sm shrink-0 text-muted-foreground/60" />
-					{:else}
-						<Check class="mt-0.5 size-icon-sm shrink-0 text-muted-foreground/60" />
-					{/if}
+		{#if modified.length > 0}
+			<section class="flex max-h-28 shrink-0 flex-col gap-1 overflow-y-auto">
+				<h3 class="text-label">Fichiers changés</h3>
 
-					<span class={['min-w-0 text-body-sm break-words group-not-open:line-clamp-2', !step.running && 'text-muted-foreground']}>
-						{step.label}
-					</span>
-				</summary>
+				{#each modified as path (path)}
+					<!-- the end of a path says the most -->
+					<p
+						class="truncate text-left font-mono text-caption text-muted-foreground [direction:rtl]"
+						title={path}
+					>
+						<bdi>{path}</bdi>
+					</p>
+				{/each}
+			</section>
+		{/if}
 
-				<pre class="my-1 max-h-60 overflow-auto rounded-md bg-muted/40 p-2 text-caption break-words whitespace-pre-wrap">{step.result ===
-					undefined
-						? step.args
-						: step.result.trim().slice(0, RESULT_CHARS) || 'Rien.'}</pre>
-			</details>
-		{:else}
-			<p class="text-body-sm text-muted-foreground">Ses outils apparaîtront ici.</p>
-		{/each}
-		</div>
-	</section>
-</div>
+		<section class="flex min-h-32 flex-1 flex-col gap-1">
+			<h3 class="text-label">Étapes{steps.length > 0 ? ` (${steps.length})` : ''}</h3>
+
+			<div
+				bind:this={list}
+				class="-mr-2 min-h-0 flex-1 overflow-y-auto overscroll-contain pr-2"
+				data-slot="atelier-steps"
+				onscroll={handleScroll}
+			>
+				{#if !showAll && steps.length > SHOWN_STEPS}
+					<Button
+						class="self-start"
+						onclick={() => ((atEnd = false), (showAll = true))}
+						size="xs"
+						variant="ghost"
+					>
+						Voir les {steps.length - SHOWN_STEPS} plus anciennes
+					</Button>
+				{/if}
+
+				{#each shown as step (step.id)}
+					<details class="group" data-slot="atelier-step">
+						<summary
+							class="flex cursor-pointer list-none items-start gap-2 rounded-md py-1 hover:bg-muted/50"
+						>
+							{#if step.running}
+								<LoaderCircle class="mt-0.5 size-icon-sm shrink-0 animate-spin" />
+							{:else if step.result === undefined}
+								<CircleDashed class="mt-0.5 size-icon-sm shrink-0 text-muted-foreground/60" />
+							{:else}
+								<Check class="mt-0.5 size-icon-sm shrink-0 text-muted-foreground/60" />
+							{/if}
+
+							<span
+								class={[
+									'min-w-0 text-body-sm break-words group-not-open:line-clamp-2',
+									!step.running && 'text-muted-foreground'
+								]}
+							>
+								{step.label}
+							</span>
+						</summary>
+
+						<pre
+							class="my-1 max-h-60 overflow-auto rounded-md bg-muted/40 p-2 text-caption break-words whitespace-pre-wrap">{step.result ===
+							undefined
+								? step.args
+								: step.result.trim().slice(0, RESULT_CHARS) || 'Rien.'}</pre>
+					</details>
+				{:else}
+					<p class="text-body-sm text-muted-foreground">Ses outils apparaîtront ici.</p>
+				{/each}
+			</div>
+		</section>
+	</div>
+{/if}
