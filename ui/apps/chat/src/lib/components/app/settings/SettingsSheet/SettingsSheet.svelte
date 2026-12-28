@@ -24,7 +24,8 @@
 		SettingsChatFieldsInset,
 		SettingsChatImportExportTab,
 		SettingsChatMcpServersTab,
-		SettingsChatVoiceTab
+		SettingsChatVoiceTab,
+		SettingsGardien
 	} from '#lib/components/app/settings/index.ts';
 	import {
 		AGENT_ENABLED,
@@ -404,6 +405,8 @@
 			</button>
 		{/each}
 	</InsetList>
+
+	<SettingsGardien />
 
 	<SettingsAssistantAvatar />
 

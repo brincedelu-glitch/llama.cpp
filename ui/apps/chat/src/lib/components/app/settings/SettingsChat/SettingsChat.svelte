@@ -11,7 +11,8 @@
 		SettingsChatFields,
 		SettingsChatImportExportTab,
 		SettingsChatMobileHeader,
-		SettingsChatVoiceTab
+		SettingsChatVoiceTab,
+		SettingsGardien
 	} from '#lib/components/app/settings/index.ts';
 	import SettingsGroup from '#lib/components/app/settings/SettingsGroup.svelte';
 	import type { SettingsFieldGroup } from '#lib/constants/index.ts';
@@ -444,8 +445,10 @@
 				activeSection.slug === SETTINGS_SECTION_SLUGS.GENERAL ? 'space-y-5' : 'space-y-8'
 			]}
 		>
-				{#if activeSection.slug === SETTINGS_SECTION_SLUGS.GENERAL}
+			{#if activeSection.slug === SETTINGS_SECTION_SLUGS.GENERAL}
 				{@render essentials(displayFields)}
+
+				<SettingsGardien />
 
 				<SettingsAssistantAvatar />
 
