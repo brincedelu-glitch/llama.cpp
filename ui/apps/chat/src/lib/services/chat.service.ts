@@ -1230,6 +1230,7 @@ export class ChatService {
 			dynatemp_range,
 			enableThinking,
 			excludeReasoningFromContext,
+			forcedStart,
 			frequency_penalty,
 			max_tokens,
 			min_p,
@@ -1409,6 +1410,16 @@ export class ChatService {
 			} catch (error) {
 				console.warn('Failed to parse custom parameters:', error);
 			}
+		}
+
+		// last, so that no setting gives the model its end back
+		if (forcedStart) {
+			requestBody.ignore_eos = true;
+			requestBody.logit_bias = forcedStart.bannedTokens.map((token: number) => [
+				token,
+				false
+			]);
+			requestBody.max_tokens = forcedStart.maxTokens;
 		}
 
 		try {

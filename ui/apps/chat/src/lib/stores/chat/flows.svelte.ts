@@ -7,6 +7,7 @@
  * per-conversation state setters these flows drive.
  */
 
+import { CONTINUE } from '#lib/constants/index.ts';
 import {
 	ContinueIntentKind,
 	ErrorDialogType,
@@ -16,6 +17,8 @@ import {
 } from '#lib/enums/index.ts';
 import { ChatService } from '#lib/services/chat.service.ts';
 import { DatabaseService } from '#lib/services/database.service.ts';
+import { TokenizeService } from '#lib/services/tokenize.service.ts';
+import type { agenticStore } from '#lib/stores/agentic/index.svelte.ts';
 import type { ChatProcessingStore } from '#lib/stores/chat/processing.svelte.ts';
 // direct imports between stores, not via the barrel, to avoid circular deps
 import { conversationsStore } from '#lib/stores/conversations/index.svelte.ts';
@@ -25,7 +28,8 @@ import type {
 	ChatMessageTimings,
 	DatabaseMessage,
 	DatabaseMessageExtra,
-	ErrorDialogState
+	ErrorDialogState,
+	SettingsChatServiceOptions
 } from '#lib/types/index.ts';
 import { contextMarkAfter } from '#lib/utils/context-mark.ts';
 import {
@@ -52,6 +56,10 @@ export interface ChatFlowsHost {
 	createAssistantMessage(parentId?: string): Promise<DatabaseMessage>;
 	getApiOptions(): Record<string, unknown>;
 	getOrCreateAbortController(convId: string): AbortController;
+	requestFor(
+		messages: DatabaseMessage[],
+		model?: string | null
+	): ReturnType<typeof agenticStore.requestFor>;
 	isChatLoadingInternal(convId: string): boolean;
 	setChatLoading(convId: string, loading: boolean): void;
 	setChatReasoning(convId: string, reasoning: boolean): void;
@@ -114,146 +122,137 @@ export class ChatMessageFlows {
 				return;
 			}
 
-			const originalContent = dbMessage.content;
-			const originalReasoning = dbMessage.reasoningContent || '';
-			// Hand the persisted DatabaseMessage straight to sendMessage so its
-			// internal converter preserves tool_calls and extras when present.
-			// Reconstructing a bare {role, content} here would drop those fields
-			// and break continue_final_message for messages with tool calls.
-			const contextWithContinue = sliceAtLastCompaction(
-				conversationsStore.activeMessages.slice(0, idx + 1)
-			);
+			let content = dbMessage.content;
+			let reasoningContent = dbMessage.reasoningContent || '';
 
-			let appendedContent = '';
-			let appendedReasoning = '';
-			let hasReceivedContent = false;
-
-			const updateStreamingContent = (fullContent: string) => {
-				this.host.setChatStreaming(msg.convId, fullContent, msg.id);
+			const abortController = this.host.getOrCreateAbortController(msg.convId);
+			const show = (updates: Partial<DatabaseMessage>) =>
 				// resolve the row by id on every write, switching to another conv mid continue makes
 				// this a no op instead of writing positionally into the now displayed conversation
-				conversationsStore.updateMessageAtIndex(conversationsStore.findMessageIndex(msg.id), {
-					content: fullContent
-				});
+				conversationsStore.updateMessageAtIndex(
+					conversationsStore.findMessageIndex(msg.id),
+					updates
+				);
+			const save = async (timings?: ChatMessageTimings) => {
+				const updates: Partial<DatabaseMessage> = {
+					content,
+					reasoningContent: reasoningContent || undefined,
+					timestamp: Date.now(),
+					...(timings ? { timings } : {})
+				};
+
+				await DatabaseService.updateMessage(msg.id, updates);
+				show(updates);
 			};
-			const abortController = this.host.getOrCreateAbortController(msg.convId);
+			const history = conversationsStore.activeMessages.slice(0, idx);
+			const options = this.host.getApiOptions();
+			const model = options.model as string | undefined;
 
-			await ChatService.sendMessage(
-				contextWithContinue,
-				{
-					...this.host.getApiOptions(),
-					continueFinalMessage: true,
-					onChunk: (chunk: string) => {
-						appendedContent += chunk;
-						hasReceivedContent = true;
-						updateStreamingContent(originalContent + appendedContent);
-						this.host.setChatReasoning(msg.convId, false);
-					},
-					onComplete: async (
-						finalContent?: string,
-						reasoningContent?: string,
-						timings?: ChatMessageTimings
-					) => {
-						const finalAppendedContent = hasReceivedContent ? appendedContent : finalContent || '';
-						const finalAppendedReasoning = hasReceivedContent
-							? appendedReasoning
-							: reasoningContent || '';
-						const fullContent = originalContent + finalAppendedContent;
-						const fullReasoning = originalReasoning + finalAppendedReasoning || undefined;
+			// Resumes the message where its text stands; the timings once the model ended it, null
+			// when it was stopped or failed. The persisted DatabaseMessage goes in whole, so that
+			// its extras are kept.
+			const resume = async (
+				forcedStart?: SettingsChatServiceOptions['forcedStart']
+			): Promise<{ timings?: ChatMessageTimings } | null> => {
+				const request = await this.host.requestFor(
+					sliceAtLastCompaction([
+						...history,
+						{ ...dbMessage, content, reasoningContent: reasoningContent || undefined }
+					]),
+					model
+				);
+				let ended: { timings?: ChatMessageTimings } | null = null;
 
-						await DatabaseService.updateMessage(msg.id, {
-							content: fullContent,
-							reasoningContent: fullReasoning,
-							timestamp: Date.now(),
-							timings
-						});
+				await ChatService.sendMessage(
+					request.messages,
+					{
+						...options,
+						continueFinalMessage: true,
+						forcedStart,
+						onChunk: (chunk: string) => {
+							content += chunk;
+							this.host.setChatStreaming(msg.convId, content, msg.id);
+							show({ content });
+							this.host.setChatReasoning(msg.convId, false);
+						},
+						onComplete: (_content?: string, _reasoning?: string, timings?: ChatMessageTimings) => {
+							ended = { timings };
+						},
+						onCompletionId: (id: string) => {
+							if (!id) return;
 
-						conversationsStore.updateMessageAtIndex(conversationsStore.findMessageIndex(msg.id), {
-							content: fullContent,
-							reasoningContent: fullReasoning,
-							timestamp: Date.now(),
-							timings
-						});
-
-						conversationsStore.updateConversationTimestamp(msg.convId);
-
-						this.host.cleanupStreaming(msg.convId);
-					},
-					onCompletionId: (id: string) => {
-						if (!id) return;
-
-						// refresh the message id so a later skip targets the live slot after a continue
-						conversationsStore.updateMessageAtIndex(conversationsStore.findMessageIndex(msg.id), {
-							completionId: id
-						});
-						DatabaseService.updateMessage(msg.id, { completionId: id }).catch(() => {});
-					},
-					onConnectionState: (state: StreamConnectionState) => {
-						if (msg.convId === conversationsStore.activeConversation?.id) {
-							this.host.streamConnectionState = state;
-						}
-					},
-					onError: async (error: Error) => {
-						if (isAbortError(error)) {
-							if (hasReceivedContent && appendedContent) {
-								await DatabaseService.updateMessage(msg.id, {
-									content: originalContent + appendedContent,
-									reasoningContent: originalReasoning + appendedReasoning || undefined,
-									timestamp: Date.now()
-								});
-
-								conversationsStore.updateMessageAtIndex(
-									conversationsStore.findMessageIndex(msg.id),
-									{
-										content: originalContent + appendedContent,
-										reasoningContent: originalReasoning + appendedReasoning || undefined,
-										timestamp: Date.now()
-									}
-								);
+							// refresh the message id so a later skip targets the live slot after a continue
+							show({ completionId: id });
+							DatabaseService.updateMessage(msg.id, { completionId: id }).catch(() => {});
+						},
+						onConnectionState: (state: StreamConnectionState) => {
+							if (msg.convId === conversationsStore.activeConversation?.id) {
+								this.host.streamConnectionState = state;
 							}
-
+						},
+						onError: async (error: Error) => {
+							// what was written so far is kept
+							await save();
 							this.host.cleanupStreaming(msg.convId);
 
-							return;
-						}
+							if (isAbortError(error)) return;
 
-						console.error('Continue generation error:', error);
-						// keep whatever was appended so far, the message stays in memory and in DB
-						await DatabaseService.updateMessage(msg.id, {
-							content: originalContent + appendedContent,
-							reasoningContent: originalReasoning + appendedReasoning || undefined,
-							timestamp: Date.now()
-						});
-						conversationsStore.updateMessageAtIndex(conversationsStore.findMessageIndex(msg.id), {
-							content: originalContent + appendedContent,
-							reasoningContent: originalReasoning + appendedReasoning || undefined,
-							timestamp: Date.now()
-						});
-
-						this.host.cleanupStreaming(msg.convId);
-						this.host.showErrorDialog({
-							message: error.message,
-							type: error.name === 'TimeoutError' ? ErrorDialogType.TIMEOUT : ErrorDialogType.SERVER
-						});
+							console.error('Continue generation error:', error);
+							this.host.showErrorDialog({
+								message: error.message,
+								type:
+									error.name === 'TimeoutError' ? ErrorDialogType.TIMEOUT : ErrorDialogType.SERVER
+							});
+						},
+						onReasoningChunk: (chunk: string) => {
+							reasoningContent += chunk;
+							// mark streaming state so a stop mid-thinking can persist the partial reasoning
+							this.host.setChatStreaming(msg.convId, content, msg.id);
+							show({ reasoningContent });
+							this.host.setChatReasoning(msg.convId, true);
+						},
+						onTimings: (
+							timings?: ChatMessageTimings,
+							promptProgress?: ChatMessagePromptProgress
+						) => {
+							this.host.processing.applyStreamTimings(timings, promptProgress, msg.convId);
+						},
+						tools: request.tools
 					},
-					onReasoningChunk: (chunk: string) => {
-						appendedReasoning += chunk;
-						hasReceivedContent = true;
-						// mark streaming state so a stop mid-thinking can persist the partial reasoning
-						this.host.setChatStreaming(msg.convId, originalContent + appendedContent, msg.id);
-						conversationsStore.updateMessageAtIndex(conversationsStore.findMessageIndex(msg.id), {
-							reasoningContent: originalReasoning + appendedReasoning
-						});
-						this.host.setChatReasoning(msg.convId, true);
-					},
-					onTimings: (timings?: ChatMessageTimings, promptProgress?: ChatMessagePromptProgress) => {
-						this.host.processing.applyStreamTimings(timings, promptProgress, msg.convId);
-					}
-				},
 
-				msg.convId,
-				abortController.signal
-			);
+					msg.convId,
+					abortController.signal
+				);
+
+				return abortController.signal.aborted ? null : ended;
+			};
+			const written = () => (reasoningContent + content).trimEnd().length;
+			const before = { content, reasoningContent, written: written() };
+			let end = await resume();
+
+			// The model found the message complete and ended it at once. It is made to write a few
+			// tokens more, then goes on from them and ends where it wants.
+			if (end && written() === before.written) {
+				({ content, reasoningContent } = before);
+				end = await resume({
+					bannedTokens: await TokenizeService.idsOf(CONTINUE.BANNED_MARKERS, model),
+					maxTokens: CONTINUE.FORCED_TOKENS
+				});
+
+				if (end) {
+					const started = written();
+					const rest = await resume();
+
+					// a rest of nothing has no speed worth showing
+					end = rest && written() === started ? end : rest;
+				}
+			}
+
+			if (!end) return;
+
+			await save(written() === before.written ? undefined : end.timings);
+			conversationsStore.updateConversationTimestamp(msg.convId);
+			this.host.cleanupStreaming(msg.convId);
 		} catch (error) {
 			if (!isAbortError(error)) console.error('Failed to continue message:', error);
 

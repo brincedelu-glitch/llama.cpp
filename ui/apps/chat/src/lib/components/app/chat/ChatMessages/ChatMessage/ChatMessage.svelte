@@ -291,7 +291,8 @@
 	}
 
 	function handleContinue() {
-		chatActions.continueAssistantMessage(message);
+		// a turn that called tools goes on from its answer, not from its first step
+		chatActions.continueAssistantMessage(editedReply);
 	}
 
 	function handleForkConversation(options: { name: string; includeAttachments: boolean }) {

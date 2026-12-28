@@ -21,4 +21,24 @@ export class TokenizeService {
 
 		return tokens.length;
 	}
+
+	/** The ids of the markers the model has as a single token; the others are left out. */
+	static async idsOf(markers: readonly string[], model?: string | null): Promise<number[]> {
+		const ids = await Promise.all(
+			markers.map(async (content) => {
+				try {
+					const { tokens } = await apiPost<{ tokens: number[] }>(API_TOKENIZE, {
+						content,
+						...(model ? { model } : {})
+					});
+
+					return tokens.length === 1 ? tokens : [];
+				} catch {
+					return [];
+				}
+			})
+		);
+
+		return ids.flat();
+	}
 }

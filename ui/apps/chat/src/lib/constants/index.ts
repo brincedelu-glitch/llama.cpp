@@ -28,6 +28,7 @@ export * from './cache.constants';
 export * from './chat-form.constants';
 export * from './cli-flags.constants';
 export * from './compaction.constants';
+export * from './continue.constants';
 export * from './code-block.constants';
 export * from './control-actions.constants';
 export * from './css-classes.constants';

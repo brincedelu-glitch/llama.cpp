@@ -353,6 +353,8 @@ export interface ApiChatCompletionRequest {
 	// Continuation control (vLLM compat)
 	add_generation_prompt?: boolean;
 	continue_final_message?: boolean;
+	ignore_eos?: boolean;
+	logit_bias?: Array<[number, number | false]>;
 }
 
 export interface ApiChatCompletionToolCallFunctionDelta {

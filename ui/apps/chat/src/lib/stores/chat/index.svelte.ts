@@ -2189,6 +2189,14 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 	}
 
 	/** The tool policy of the active conversation, the one its requests run under. */
+	/** The request the chat would send for these messages, its tools with it: the server reuses what it read. */
+	async requestFor(messages: DatabaseMessage[], model?: string | null) {
+		return agenticStore.requestFor(
+			await ChatService.normalizeMessagesForApi(messages, model),
+			this.toolPolicy()
+		);
+	}
+
 	private toolPolicy(): AgenticToolPolicy {
 		return {
 			disabledToolCategories: conversationsStore.preferences.getDisabledToolCategories(),

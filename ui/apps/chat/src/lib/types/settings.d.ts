@@ -143,6 +143,8 @@ export interface SettingsChatServiceOptions {
 	timings_per_token?: boolean;
 	// Continuation control (vLLM compat), opt in to the explicit continue final message flag
 	continueFinalMessage?: boolean;
+	// Writes up to maxTokens without being able to end, nor to start with one of the banned tokens
+	forcedStart?: { bannedTokens: number[]; maxTokens: number };
 	// Callbacks
 	onChunk?: (chunk: string) => void;
 	onReasoningChunk?: (chunk: string) => void;
