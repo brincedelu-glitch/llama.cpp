@@ -9,6 +9,7 @@
 		Hourglass,
 		LoaderCircle
 	} from '@lucide/svelte';
+	import AtelierDrawer from './AtelierDrawer.svelte';
 	import type { Agent } from '#lib/services/harness.service.ts';
 	import { agentsStore as store, isAgentBusy } from '#lib/stores/agents.svelte.ts';
 	import { toast } from 'svelte-sonner';
@@ -19,20 +20,16 @@
 		{ label: 'Deux', max: 2 },
 		{ label: 'Trois', max: 3 }
 	];
-	/** Cards shown at first, the latest ones. */
-	const SHOWN = 3;
 
 	let isSetting = $state(false);
-	let showAll = $state(false);
 
 	const setting = $derived(store.state);
 	// the third only where the engine has room for it, or once it is chosen
 	const choices = $derived(
 		CHOICES.filter(({ max }) => max < 3 || (setting?.places ?? 1) > 3 || setting?.max === 3)
 	);
-	const shown = $derived(
-		showAll ? store.agents : store.agents.filter((a, i) => i < SHOWN || isAgentBusy(a))
-	);
+	const working = $derived(store.agents.filter(isAgentBusy));
+	const ended = $derived(store.agents.filter((agent) => !isAgentBusy(agent)));
 
 	const say = (error: unknown) =>
 		toast.error(error instanceof Error ? error.message : String(error));
@@ -69,6 +66,64 @@
 		}
 	}
 </script>
+
+{#snippet card(agent: Agent)}
+	{@const Icon = ICONS[agent.etat]}
+	<li
+		class="flex items-center gap-1 rounded-lg border border-border/60 pr-1"
+		data-slot="agent-card"
+	>
+		<button
+			class="flex min-w-0 flex-1 cursor-pointer items-start gap-2 p-2 text-left"
+			onclick={() => store.open(agent.id).catch(say)}
+			type="button"
+		>
+			<Icon
+				class={[
+					'mt-0.5 size-icon-sm shrink-0',
+					agent.etat === 'travaille' ? 'animate-spin' : 'text-muted-foreground/60'
+				].join(' ')}
+			/>
+
+			<span class="flex min-w-0 flex-1 flex-col gap-1">
+				<span class="flex items-baseline gap-2">
+					<span class="truncate text-body-sm font-medium">{agent.nom}</span>
+					<span class="ml-auto shrink-0 text-caption text-muted-foreground">
+						{Math.round(agent.jetons / 1000)}k / {Math.round(agent.jetonsMax / 1000)}k
+					</span>
+				</span>
+
+				<span class="line-clamp-2 text-caption break-words text-muted-foreground"
+					>{line(agent)}</span
+				>
+
+				{#if isAgentBusy(agent)}
+					<span class="h-0.5 overflow-hidden rounded-full bg-muted">
+						<span
+							style:width="{Math.min(100, (100 * agent.jetons) / agent.jetonsMax)}%"
+							class="block h-full rounded-full bg-foreground/50"
+						></span>
+					</span>
+				{/if}
+			</span>
+
+			{#if !isAgentBusy(agent)}
+				<ChevronRight class="mt-0.5 size-icon-sm shrink-0 text-muted-foreground/60" />
+			{/if}
+		</button>
+
+		{#if isAgentBusy(agent)}
+			<Button
+				aria-label={`Arrêter ${agent.nom}`}
+				onclick={() => store.stop(agent.id).catch(say)}
+				size="xs"
+				variant="ghost"
+			>
+				Stop
+			</Button>
+		{/if}
+	</li>
+{/snippet}
 
 {#if setting}
 	<section class="flex shrink-0 flex-col gap-2" data-slot="atelier-agents">
@@ -108,72 +163,22 @@
 			</p>
 		{/if}
 
-		{#if shown.length > 0}
-			<ul class="flex max-h-56 flex-col gap-1.5 overflow-y-auto overscroll-contain">
-				{#each shown as agent (agent.id)}
-					{@const Icon = ICONS[agent.etat]}
-					<li
-						class="flex items-center gap-1 rounded-lg border border-border/60 pr-1"
-						data-slot="agent-card"
-					>
-						<button
-							class="flex min-w-0 flex-1 cursor-pointer items-start gap-2 p-2 text-left"
-							onclick={() => store.open(agent.id).catch(say)}
-							type="button"
-						>
-							<Icon
-								class={[
-									'mt-0.5 size-icon-sm shrink-0',
-									agent.etat === 'travaille' ? 'animate-spin' : 'text-muted-foreground/60'
-								].join(' ')}
-							/>
-
-							<span class="flex min-w-0 flex-1 flex-col gap-1">
-								<span class="flex items-baseline gap-2">
-									<span class="truncate text-body-sm font-medium">{agent.nom}</span>
-									<span class="ml-auto shrink-0 text-caption text-muted-foreground">
-										{Math.round(agent.jetons / 1000)}k / {Math.round(agent.jetonsMax / 1000)}k
-									</span>
-								</span>
-
-								<span class="line-clamp-2 text-caption break-words text-muted-foreground"
-									>{line(agent)}</span
-								>
-
-								{#if isAgentBusy(agent)}
-									<span class="h-0.5 overflow-hidden rounded-full bg-muted">
-										<span
-											style:width="{Math.min(100, (100 * agent.jetons) / agent.jetonsMax)}%"
-											class="block h-full rounded-full bg-foreground/50"
-										></span>
-									</span>
-								{/if}
-							</span>
-
-							{#if !isAgentBusy(agent)}
-								<ChevronRight class="mt-0.5 size-icon-sm shrink-0 text-muted-foreground/60" />
-							{/if}
-						</button>
-
-						{#if isAgentBusy(agent)}
-							<Button
-								aria-label={`Arrêter ${agent.nom}`}
-								onclick={() => store.stop(agent.id).catch(say)}
-								size="xs"
-								variant="ghost"
-							>
-								Stop
-							</Button>
-						{/if}
-					</li>
+		{#if working.length > 0}
+			<ul class="flex flex-col gap-1.5">
+				{#each working as agent (agent.id)}
+					{@render card(agent)}
 				{/each}
 			</ul>
+		{/if}
 
-			{#if store.agents.length > shown.length}
-				<Button class="self-start" onclick={() => (showAll = true)} size="xs" variant="ghost">
-					Voir les {store.agents.length - shown.length} plus anciens
-				</Button>
-			{/if}
+		{#if ended.length > 0}
+			<AtelierDrawer count={ended.length} title="Ont fini">
+				<ul class="flex flex-col gap-1.5">
+					{#each ended as agent (agent.id)}
+						{@render card(agent)}
+					{/each}
+				</ul>
+			</AtelierDrawer>
 		{/if}
 	</section>
 {/if}

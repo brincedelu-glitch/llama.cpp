@@ -2,6 +2,7 @@
 	// What the model is doing and has done in this conversation, and the PC it does it on.
 	import AtelierAgent from './AtelierAgent.svelte';
 	import AtelierAgents from './AtelierAgents.svelte';
+	import AtelierDrawer from './AtelierDrawer.svelte';
 	import AtelierMachine from './AtelierMachine.svelte';
 	import AtelierMission from './AtelierMission.svelte';
 	import AtelierPlace from './AtelierPlace.svelte';
@@ -77,7 +78,11 @@
 {#if agentsStore.opened}
 	<AtelierAgent agent={agentsStore.opened} />
 {:else}
-	<div class="flex min-h-0 flex-1 flex-col gap-4 text-foreground">
+	<!-- what does not fit is one scroll away; the steps keep a scroll of their own, with room to read -->
+	<div
+		class="-mr-2 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-2 text-foreground"
+		data-slot="atelier-scroll"
+	>
 		<AtelierPlace />
 
 		<AtelierMachine />
@@ -101,7 +106,7 @@
 				</div>
 
 				{#each tasks as task (task.id)}
-					<p class="truncate text-body-sm text-muted-foreground" title={task.command}>
+					<p class="shrink-0 truncate text-body-sm text-muted-foreground" title={task.command}>
 						{task.description || task.command}
 					</p>
 				{/each}
@@ -109,22 +114,20 @@
 		{/if}
 
 		{#if modified.length > 0}
-			<section class="flex max-h-28 shrink-0 flex-col gap-1 overflow-y-auto">
-				<h3 class="text-label">Fichiers changés</h3>
-
+			<AtelierDrawer count={modified.length} title="Fichiers changés">
 				{#each modified as path (path)}
 					<!-- the end of a path says the most -->
 					<p
-						class="truncate text-left font-mono text-caption text-muted-foreground [direction:rtl]"
+						class="shrink-0 truncate text-left font-mono text-caption text-muted-foreground [direction:rtl]"
 						title={path}
 					>
 						<bdi>{path}</bdi>
 					</p>
 				{/each}
-			</section>
+			</AtelierDrawer>
 		{/if}
 
-		<section class="flex min-h-32 flex-1 flex-col gap-1">
+		<section class="flex min-h-72 shrink-0 grow basis-0 flex-col gap-1">
 			<h3 class="text-label">Étapes{steps.length > 0 ? ` (${steps.length})` : ''}</h3>
 
 			<div

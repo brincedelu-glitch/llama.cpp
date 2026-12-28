@@ -6,7 +6,7 @@
 	import { toast } from 'svelte-sonner';
 
 	const PLACES: { icon: string; label: string; mode: Place }[] = [
-		{ icon: '🫧', label: 'Bulle', mode: 'bulle' },
+		{ icon: '', label: 'Bulle', mode: 'bulle' },
 		{ icon: '🔓', label: 'PC libre', mode: 'pc' },
 		{ icon: '⛔', label: 'Éteints', mode: 'eteint' }
 	];
@@ -22,7 +22,9 @@
 	let now = $state(Date.now());
 
 	const place = $derived(placeStore.state);
-	const minutesLeft = $derived(place?.fin ? Math.max(1, Math.ceil((place.fin - now) / 60_000)) : null);
+	const minutesLeft = $derived(
+		place?.fin ? Math.max(1, Math.ceil((place.fin - now) / 60_000)) : null
+	);
 
 	$effect(() => {
 		if (!place?.fin) return;
@@ -55,7 +57,11 @@
 
 {#if place}
 	<section class="flex shrink-0 flex-col gap-2" data-slot="atelier-place">
-		<div aria-label="Où travaillent ses outils" class="grid grid-cols-3 gap-1 rounded-lg bg-muted/50 p-1" role="group">
+		<div
+			aria-label="Où travaillent ses outils"
+			class="grid grid-cols-3 gap-1 rounded-lg bg-muted/50 p-1"
+			role="group"
+		>
 			{#each PLACES as { icon, label, mode } (mode)}
 				<button
 					aria-pressed={place.mode === mode}
@@ -63,13 +69,39 @@
 						'cursor-pointer rounded-md px-1 py-1.5 text-caption whitespace-nowrap disabled:opacity-60',
 						place.mode !== mode && 'text-muted-foreground hover:text-foreground',
 						place.mode === mode && mode !== 'pc' && 'bg-background text-foreground shadow-sm',
-						place.mode === mode && mode === 'pc' && 'bg-amber-500/20 text-foreground ring-1 ring-amber-500/60'
+						place.mode === mode &&
+							mode === 'pc' &&
+							'bg-amber-500/20 text-foreground ring-1 ring-amber-500/60'
 					]}
 					disabled={isTurning}
 					onclick={() => handlePlace(mode)}
 					type="button"
 				>
-					{icon}
+					{#if icon}
+						{icon}
+					{:else}
+						<!-- drawn: Windows 10 has no emoji for it -->
+						<svg
+							aria-hidden="true"
+							class="inline size-3.5 align-[-0.15em]"
+							fill="none"
+							viewBox="0 0 16 16"
+						>
+							<circle
+								class="fill-sky-400/25 stroke-sky-400"
+								cx="8"
+								cy="8"
+								r="6.5"
+								stroke-width="1.2"
+							/>
+							<path
+								class="stroke-sky-200"
+								d="M4.6 7.2a3.6 3.6 0 0 1 2.6-2.6"
+								stroke-linecap="round"
+								stroke-width="1.4"
+							/>
+						</svg>
+					{/if}
 					{label}
 				</button>
 			{/each}
@@ -78,13 +110,18 @@
 		{#if isChoosing}
 			<div class="flex flex-col gap-2 rounded-lg border border-amber-500/50 p-2">
 				<p class="text-caption text-muted-foreground">
-					Ses outils agiront sur ton vrai PC, avec les permissions que tu as choisies. À la fermeture, ce
-					qu'elle y a lancé et qui tourne encore s'arrête.
+					Ses outils agiront sur ton vrai PC, avec les permissions que tu as choisies. À la
+					fermeture, ce qu'elle y a lancé et qui tourne encore s'arrête.
 				</p>
 
 				<div class="flex flex-wrap gap-1">
 					{#each DURATIONS as { label, minutes } (label)}
-						<Button disabled={isTurning} onclick={() => turn('pc', minutes)} size="xs" variant="outline">
+						<Button
+							disabled={isTurning}
+							onclick={() => turn('pc', minutes)}
+							size="xs"
+							variant="outline"
+						>
 							{label}
 						</Button>
 					{/each}
@@ -93,7 +130,9 @@
 		{:else}
 			<p class="text-caption text-muted-foreground">
 				{#if place.mode === 'pc'}
-					Ton PC lui est ouvert{minutesLeft ? `, encore ${minutesLeft} min` : ' jusqu’à ce que tu refermes'}.
+					Ton PC lui est ouvert{minutesLeft
+						? `, encore ${minutesLeft} min`
+						: ' jusqu’à ce que tu refermes'}.
 				{:else if place.mode === 'eteint'}
 					Elle discute, sans aucun outil.
 				{:else if place.erreur}

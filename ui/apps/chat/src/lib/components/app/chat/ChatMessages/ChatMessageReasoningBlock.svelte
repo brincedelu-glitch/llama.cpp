@@ -142,7 +142,11 @@
 <div bind:this={blockEl} class="relative">
 	<!-- outside the header, which is a button of its own; the reply has its voice under it -->
 	{#if section.content.trim() && !(isPending && isStreaming)}
-		<div class="absolute top-0 right-0 z-10 flex h-7 items-center" data-slot="reasoning-tts">
+		<!-- beside the arrow that folds the block: there while it is open, and under a mouse -->
+		<div
+			class={['absolute top-0 z-10 flex h-7 items-center md:right-8', open ? 'right-8' : 'right-0']}
+			data-slot="reasoning-tts"
+		>
 			<ChatMessageTts label="Read the reasoning aloud" text={section.content} />
 		</div>
 	{/if}
