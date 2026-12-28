@@ -94,8 +94,8 @@ export class HarnessService {
 		return apiFetch<Mission>(missionPath(conversationId), { authOnly: true });
 	}
 
-	static place(): Promise<PlaceState> {
-		return apiFetch<PlaceState>('/harnais/bulle', { authOnly: true });
+	static place(signal?: AbortSignal): Promise<PlaceState> {
+		return apiFetch<PlaceState>('/harnais/bulle', { authOnly: true, signal });
 	}
 
 	static setPlace(mode: Place, minutes: number | null): Promise<PlaceState> {

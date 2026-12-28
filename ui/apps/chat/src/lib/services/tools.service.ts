@@ -5,7 +5,13 @@
  * No reactive state; consumed by toolsStore.
  */
 
-import { API_TOOLS, HEADERS, HOME_TILDE, SEARCH } from '#lib/constants/index.ts';
+import {
+	API_TOOLS,
+	HEADERS,
+	HOME_TILDE,
+	SEARCH,
+	STREAM_SILENCE_MS
+} from '#lib/constants/index.ts';
 import { BuiltInTool, GlobSearchType, ToolResponseField } from '#lib/enums/index.ts';
 import type { Place } from '#lib/services/harness.service.ts';
 import type { GlobEntry, ServerToolInfo, ToolExecutionResult } from '#lib/types/index.ts';
@@ -13,6 +19,12 @@ import { getJsonHeaders } from '#lib/utils/api-headers.ts';
 import { apiFetch, buildCaseInsensitiveGlob, joinPath, lastPathSegment } from '#lib/utils/index.ts';
 import { serverUrl } from '#lib/utils/server-config.ts';
 import { parseSseJsonStream, type SseJsonEvent } from '#lib/utils/sse.ts';
+
+/** The slowest of them, a search, stops by itself after 40 seconds; its Linux may have to start first. */
+const BUBBLE_ANSWER_MS = 180_000;
+
+const LOST_COMMAND =
+	'The connection was lost while the command ran: it may have finished or been stopped. Check before you run it again.';
 
 export class ToolsService {
 	/**
@@ -37,7 +49,11 @@ export class ToolsService {
 			body: JSON.stringify({ params, tool: toolName }),
 			headers: toolHeaders(cwd, conversationId, place),
 			method: 'POST',
-			signal
+			// its tools answer well before: later, the phone lost the connection by changing network
+			signal:
+				place === 'bulle'
+					? AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(BUBBLE_ANSWER_MS)])
+					: signal
 		});
 
 		if (ToolResponseField.ERROR in result) {
@@ -160,7 +176,7 @@ export class ToolsService {
 			throw new Error(detail);
 		}
 
-		const iterator = parseSseJsonStream<ToolServerEvent>(response, signal);
+		const iterator = parseSseJsonStream<ToolServerEvent>(endWhenSilent(response), signal);
 
 		while (true) {
 			const next: IteratorResult<SseJsonEvent<ToolServerEvent>> = await iterator.next();
@@ -223,6 +239,34 @@ function toolHeaders(
 	if (conversationId) headers[HEADERS.X_CONVERSATION_ID_HEADER] = conversationId;
 
 	return headers;
+}
+
+/**
+ * The harness gives a sign of life while a command prints nothing. Once it has, a stream that goes
+ * silent is one the phone lost by changing network: it fails instead of waiting for ever.
+ */
+function endWhenSilent(response: Response): Response {
+	if (!response.body) return response;
+
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	const tap = new TransformStream<Uint8Array, Uint8Array>({
+		flush: () => clearTimeout(timer),
+		transform(chunk, controller) {
+			// a comment, ": keepalive"
+			if (timer !== undefined || chunk[0] === 0x3a) {
+				clearTimeout(timer);
+				timer = setTimeout(
+					() => controller.error(new Error(LOST_COMMAND)),
+					STREAM_SILENCE_MS
+				);
+			}
+
+			controller.enqueue(chunk);
+		}
+	});
+
+	return new Response(response.body.pipeThrough(tap));
 }
 
 async function formatNonOkResponse(response: Response): Promise<string> {

@@ -45,6 +45,22 @@ export const STREAM_RESUME_RETRY_MS = 2000;
 // not enough; each wait is STREAM_RESUME_RETRY_MS longer than the one before
 export const STREAM_RESUME_MAX_ATTEMPTS = 6;
 
+// a page put aside may still run: Gemma's Android app keeps it alive with the screen off. It asks
+// for its stream again at this pace, for as long as it is hidden, and that never counts as a try
+export const STREAM_HIDDEN_RETRY_MS = 10_000;
+
+// the server gives a sign of life every second: a stream silent for this long is dead, as one left
+// behind on the network the phone was on before, which fails without saying so
+export const STREAM_SILENCE_MS = 30_000;
+
+// a short question to the server goes unanswered for this long: its connection is one of the dead
+// ones, and asking again takes another
+export const STREAM_ANSWER_MS = 10_000;
+
+// how often a request that never reached the server is sent again with the page in front, so that a
+// server that is off is told of soon
+export const STREAM_SEND_ATTEMPTS = 3;
+
 // the answers to a resume that mean the session is gone for good, so no retry helps
 export const STREAM_RESUME_GONE_STATUSES: readonly number[] = [404, 410];
 

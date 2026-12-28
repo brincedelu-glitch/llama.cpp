@@ -21,10 +21,14 @@ import {
 	SSE_LINE_SEPARATOR,
 	STREAM_DRAW_INTERVAL_MS,
 	STREAM_QUERY_PARAMS,
+	STREAM_ANSWER_MS,
+	STREAM_HIDDEN_RETRY_MS,
 	STREAM_RESUME_GONE_STATUSES,
 	STREAM_RESUME_LOCALSTORAGE_KEY_PREFIX,
 	STREAM_RESUME_MAX_ATTEMPTS,
 	STREAM_RESUME_RETRY_MS,
+	STREAM_SEND_ATTEMPTS,
+	STREAM_SILENCE_MS,
 	STREAM_VISIBILITY_KICK_MS
 } from '#lib/constants/index.ts';
 import {
@@ -556,6 +560,8 @@ export class ChatService {
 		let madeProgress = true;
 		// resumes tried since the stream last made progress
 		let resumeAttempts = 0;
+		// the reader was let go because nothing came any more, not because the stream ended
+		let wasSilent = false;
 
 		const encoder = new TextEncoder();
 
@@ -664,6 +670,14 @@ export class ChatService {
 			document.addEventListener('visibilitychange', onVisibilityChange);
 			window.addEventListener('pagehide', onPageHide);
 		}
+
+		const silenceTimer = setInterval(() => {
+			if (streamFinished || !conversationId || Date.now() - lastByteAt < STREAM_SILENCE_MS) return;
+
+			wasSilent = true;
+			lastByteAt = Date.now();
+			reader!.cancel().catch(() => {});
+		}, STREAM_SILENCE_MS / 6);
 
 		try {
 			let chunk = '';
@@ -803,7 +817,9 @@ export class ChatService {
 
 				// a resume that brought nothing new counts against the same budget as one that
 				// failed outright; any byte of progress earns a fresh one
-				if (madeProgress) resumeAttempts = 0;
+				if (madeProgress || wasSilent) resumeAttempts = 0;
+
+				wasSilent = false;
 
 				onConnectionState?.(StreamConnectionState.RESUMING);
 				madeProgress = false;
@@ -818,22 +834,24 @@ export class ChatService {
 				let resumeResp: Response | null = null;
 				let isGone = false;
 
-				// A locked phone freezes the page and drops its sockets, and for the first seconds
-				// after it wakes the network is not back yet. So the stream is rejoined only once the
-				// page is in front and online again, and a failed try is repeated a few times before
-				// the reply is given up on; the server keeps the session meanwhile
+				// A locked phone may freeze the page and drops its sockets, and for the first seconds
+				// after it wakes the network is not back yet. So a failed try is repeated a few times
+				// before the reply is given up on, and a page put aside keeps trying without counting,
+				// in case it still runs; the server keeps the session meanwhile
 				while (resumeAttempts < STREAM_RESUME_MAX_ATTEMPTS) {
-					await ChatService.waitUntilReachable(abortSignal);
+					const wasInFront = await ChatService.waitUntilReachable(abortSignal);
 
 					if (abortSignal?.aborted) break;
 
-					if (resumeAttempts > 0) {
-						await ChatService.sleep(resumeAttempts * STREAM_RESUME_RETRY_MS, abortSignal);
+					if (wasInFront) {
+						if (resumeAttempts > 0) {
+							await ChatService.sleep(resumeAttempts * STREAM_RESUME_RETRY_MS, abortSignal);
 
-						if (abortSignal?.aborted) break;
+							if (abortSignal?.aborted) break;
+						}
+
+						resumeAttempts++;
 					}
-
-					resumeAttempts++;
 
 					const response = await ChatService.resumeStream(
 						conversationId,
@@ -919,6 +937,7 @@ export class ChatService {
 			throw err;
 		} finally {
 			batcher.clear();
+			clearInterval(silenceTimer);
 
 			if (typeof document !== 'undefined') {
 				document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -938,11 +957,14 @@ export class ChatService {
 	 * conv::model identity when a model was bound at POST time.
 	 */
 	static async lookupStreamSessions(conversationIds: string[]): Promise<ApiStreamSession[]> {
-		const resp = await fetch(serverUrl(API_STREAM.LOOKUP), {
-			body: JSON.stringify({ conversation_ids: conversationIds }),
-			headers: getJsonHeaders(),
-			method: 'POST'
-		});
+		const resp = await ChatService.answered((signal) =>
+			fetch(serverUrl(API_STREAM.LOOKUP), {
+				body: JSON.stringify({ conversation_ids: conversationIds }),
+				headers: getJsonHeaders(),
+				method: 'POST',
+				signal
+			})
+		);
 
 		if (!resp.ok) {
 			throw new ApiError(`Stream lookup failed with HTTP ${resp.status}`, resp.status);
@@ -1105,7 +1127,39 @@ export class ChatService {
 		const id = streamIdentity(conversationId, model);
 		const url = ChatService.buildStreamUrl(id, from);
 
-		return await fetch(url, { headers: getAuthHeaders(), method: 'GET', signal });
+		return await ChatService.answered(
+			(answerSignal) =>
+				fetch(url, { headers: getAuthHeaders(), method: 'GET', signal: answerSignal }),
+			signal
+		);
+	}
+
+	/** A request given up on when nothing answers; once it has, only `signal` ends it. */
+	private static async answered(
+		ask: (signal: AbortSignal) => Promise<Response>,
+		signal?: AbortSignal
+	): Promise<Response> {
+		const attempt = new AbortController();
+		const stop = () => attempt.abort(signal?.reason);
+
+		if (signal?.aborted) stop();
+
+		signal?.addEventListener('abort', stop, { once: true });
+
+		const timer = setTimeout(
+			() => attempt.abort(new Error('The server did not answer')),
+			STREAM_ANSWER_MS
+		);
+
+		try {
+			return await ask(attempt.signal);
+		} catch (error) {
+			signal?.removeEventListener('abort', stop);
+
+			throw error;
+		} finally {
+			clearTimeout(timer);
+		}
 	}
 
 	/**
@@ -1420,6 +1474,8 @@ export class ChatService {
 				false
 			]);
 			requestBody.max_tokens = forcedStart.maxTokens;
+			// the prompt keeps its tools; able to call one, the model must be able to end
+			requestBody.tool_choice = 'none';
 		}
 
 		try {
@@ -1435,12 +1491,17 @@ export class ChatService {
 				ChatService.saveStreamState(conversationId, 0, options.model ?? null);
 			}
 
-			const response = await fetch(serverUrl(API_CHAT.COMPLETIONS), {
-				body: JSON.stringify(requestBody),
-				headers,
-				method: 'POST',
-				signal
-			});
+			const send = (sendSignal?: AbortSignal) =>
+				fetch(serverUrl(API_CHAT.COMPLETIONS), {
+					body: JSON.stringify(requestBody),
+					headers,
+					method: 'POST',
+					signal: sendSignal
+				});
+			const response =
+				stream && conversationId
+					? await ChatService.sendUntilHeard(send, conversationId, options.model, signal)
+					: await send(signal);
 
 			if (!response.ok) {
 				// a rejected request (including one cancelled by a stop during the model load)
@@ -1872,25 +1933,127 @@ export class ChatService {
 	}
 
 	/**
-	 * Resolves once the page can reach the server again: in front and online. A hidden page is
-	 * throttled or frozen and an offline one cannot fetch, so a request made then only burns a try.
-	 * Resolves at once where there is no document, and when the signal aborts.
+	 * Sends a completion until the server answers. Between two steps of a long task the phone may
+	 * change network: the request then fails, or waits for an answer that will never come. The
+	 * server may have started all the same, so its running reply is taken before asking again.
 	 */
-	private static waitUntilReachable(signal?: AbortSignal): Promise<void> {
+	private static async sendUntilHeard(
+		send: (signal?: AbortSignal) => Promise<Response>,
+		conversationId: string,
+		model: string | null | undefined,
+		signal?: AbortSignal
+	): Promise<Response> {
+		const identity = streamIdentity(conversationId, model);
+		// the server knows a request from the moment it gets it, even one that waits its turn
+		const isRunning = async () =>
+			ChatService.selectActiveStream(await ChatService.lookupStreamSessions([identity])) !== null;
+
+		let failures = 0;
+
+		for (;;) {
+			const attempt = new AbortController();
+			const stop = () => attempt.abort();
+
+			// no answer, though the server is there: the request waits on a dead connection
+			let isLost = false;
+			let isAnswered = false;
+			let absences = 0;
+
+			signal?.addEventListener('abort', stop, { once: true });
+
+			const timer = setInterval(async () => {
+				const running = await isRunning().catch(() => null);
+
+				if (running === null || isAnswered) return;
+
+				absences = running ? 0 : absences + 1;
+				isLost = running || absences > 1;
+
+				if (isLost) stop();
+			}, STREAM_SILENCE_MS);
+
+			let failure: unknown;
+
+			try {
+				if (signal?.aborted) stop();
+
+				const response = await send(attempt.signal);
+
+				// from here on only the caller ends it
+				isAnswered = true;
+
+				return response;
+			} catch (error) {
+				if (signal?.aborted) {
+					signal.removeEventListener('abort', stop);
+
+					throw error;
+				}
+
+				failure = error;
+			} finally {
+				clearInterval(timer);
+			}
+
+			signal?.removeEventListener('abort', stop);
+
+			// the reply it may have started, from its first byte: nothing of it was read here
+			for (;;) {
+				if (!isLost) {
+					const wasInFront = await ChatService.waitUntilReachable(signal);
+
+					if (wasInFront) {
+						if (++failures >= STREAM_SEND_ATTEMPTS) throw failure;
+
+						await ChatService.sleep(failures * STREAM_RESUME_RETRY_MS, signal);
+					}
+
+					signal?.throwIfAborted();
+				}
+
+				isLost = false;
+
+				const running = await isRunning().catch(() => null);
+
+				if (running === false) break;
+
+				if (running) {
+					const response = await ChatService.resumeStream(conversationId, signal, model).catch(
+						() => null
+					);
+
+					if (response?.ok) return response;
+				}
+			}
+		}
+	}
+
+	/**
+	 * Resolves once the server is worth asking again: true with the page in front and online. A
+	 * hidden or offline page is frozen most of the time, and a request made then only burns a try;
+	 * where it still runs, false after a while. Resolves at once where there is no document, and
+	 * when the signal aborts.
+	 */
+	private static waitUntilReachable(signal?: AbortSignal): Promise<boolean> {
 		const isReachable = () =>
 			typeof document === 'undefined' ||
 			(document.visibilityState === 'visible' && navigator.onLine !== false);
 
-		if (isReachable() || signal?.aborted) return Promise.resolve();
+		if (isReachable() || signal?.aborted) return Promise.resolve(true);
 
 		return new Promise((resolve) => {
-			function check() {
-				if (!isReachable() && !signal?.aborted) return;
+			const timer = setTimeout(() => finish(false), STREAM_HIDDEN_RETRY_MS);
 
+			function finish(isInFront: boolean) {
+				clearTimeout(timer);
 				document.removeEventListener('visibilitychange', check);
 				window.removeEventListener('online', check);
 				signal?.removeEventListener('abort', check);
-				resolve();
+				resolve(isInFront);
+			}
+
+			function check() {
+				if (isReachable() || signal?.aborted) finish(true);
 			}
 
 			document.addEventListener('visibilitychange', check);

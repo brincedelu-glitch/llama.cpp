@@ -686,7 +686,7 @@ class AgenticStore {
 		const toolName = toolCall.function.name;
 		const serverLabel = toolsStore.getToolServerLabel(toolName);
 		// where the user lets tools work right now; the call keeps it, whatever the switch does next
-		const place = await placeStore.read();
+		const place = await placeStore.readForCall(context.signal);
 		// Ask for permission before executing the tool
 		const permission =
 			place === 'eteint'

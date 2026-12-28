@@ -354,6 +354,7 @@ export interface ApiChatCompletionRequest {
 	add_generation_prompt?: boolean;
 	continue_final_message?: boolean;
 	ignore_eos?: boolean;
+	tool_choice?: 'auto' | 'none';
 	logit_bias?: Array<[number, number | false]>;
 }
 
