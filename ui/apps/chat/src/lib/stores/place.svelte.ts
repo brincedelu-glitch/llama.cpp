@@ -56,7 +56,8 @@ class PlaceStore {
 		for (;;) {
 			const place = await this.read();
 
-			if (place || !this.hasSwitch || signal?.aborted) return place;
+			// a harness that never answered may not be there at all
+			if (place || !this.hasSwitch || !this.state || signal?.aborted) return place;
 
 			if (!document.hidden && ++tries >= TRIES_IN_FRONT) return undefined;
 
