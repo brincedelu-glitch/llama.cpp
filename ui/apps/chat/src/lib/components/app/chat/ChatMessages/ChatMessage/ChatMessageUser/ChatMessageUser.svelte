@@ -11,7 +11,8 @@
 	import { ChatMessageStatisticsMode, MessageRole } from '#lib/enums/index.ts';
 	import { useProcessingState } from '#lib/hooks/use-processing-state.svelte.ts';
 	import { chatStore, settingsStore } from '#lib/stores/index.ts';
-	import { formatLocalIso, formatRelativeTime } from '#lib/utils/index.ts';
+	import { todayStore } from '#lib/stores/today.svelte.ts';
+	import { formatLocalIso, formatMessageTime } from '#lib/utils/index.ts';
 
 	interface Props {
 		class?: string;
@@ -135,7 +136,7 @@
 							class="text-caption text-muted-foreground mr-1 select-none"
 							title={formatLocalIso(new Date(message.timestamp))}
 						>
-							{formatRelativeTime(message.timestamp)}
+							{formatMessageTime(message.timestamp, todayStore.start)}
 						</span>
 					{/snippet}
 				</ChatMessageActionIcons>

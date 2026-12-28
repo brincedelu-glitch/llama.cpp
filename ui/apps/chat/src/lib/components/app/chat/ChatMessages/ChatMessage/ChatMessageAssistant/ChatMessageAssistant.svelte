@@ -24,10 +24,11 @@
 		serverStore,
 		settingsStore
 	} from '#lib/stores/index.ts';
+	import { todayStore } from '#lib/stores/today.svelte.ts';
 	import {
 		deriveAgenticSections,
 		formatLocalIso,
-		formatRelativeTime,
+		formatMessageTime,
 		hasAgenticContent,
 		modelLoadProgressText
 	} from '#lib/utils/index.ts';
@@ -269,24 +270,24 @@
 		{#if displayedModel}
 			<div class={['info my-4 grid gap-4 tabular-nums', hidesStatsUntilHover && 'message-meta']}>
 				<div class="inline-flex flex-wrap items-start gap-2 text-caption text-muted-foreground">
-	<ChatMessageAssistantModel
-		{displayedModel}
-		isLoading={chatStore.isLoading}
-		{isRouter}
-		{onRegenerate}
-	/>
+					<ChatMessageAssistantModel
+						{displayedModel}
+						isLoading={chatStore.isLoading}
+						{isRouter}
+						{onRegenerate}
+					/>
 
-	<ChatMessageAssistantStatistics
-		isLoading={chatStore.isLoading}
-		{message}
-		{processingState}
-		showMessageStats={currentConfig.showMessageStats}
-	/>
+					<ChatMessageAssistantStatistics
+						isLoading={chatStore.isLoading}
+						{message}
+						{processingState}
+						showMessageStats={currentConfig.showMessageStats}
+					/>
 
-	<span class="select-none" title={formatLocalIso(new Date(message.timestamp))}>
-		{formatRelativeTime(message.timestamp)}
-	</span>
-</div>
+					<span class="select-none" title={formatLocalIso(new Date(message.timestamp))}>
+						{formatMessageTime(message.timestamp, todayStore.start)}
+					</span>
+				</div>
 			</div>
 		{/if}
 
@@ -302,7 +303,7 @@
 					showRawOutputSwitch={currentConfig.showRawOutputSwitch}
 				>
 					{#snippet trailing()}
-					    <ChatMessageTts text={spokenText} />
+						<ChatMessageTts text={spokenText} />
 					{/snippet}
 				</ChatMessageActionIcons>
 			</div>

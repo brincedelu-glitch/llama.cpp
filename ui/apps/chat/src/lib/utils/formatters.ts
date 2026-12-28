@@ -115,6 +115,32 @@ export function formatRelativeTime(timestamp: number): string {
 	return new Date(timestamp).toLocaleDateString();
 }
 
+const DAY_MONTH = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
+const DAY_MONTH_YEAR = new Intl.DateTimeFormat('fr-FR', {
+	day: 'numeric',
+	month: 'short',
+	year: 'numeric'
+});
+
+/**
+ * When a message was written, to the minute: `01:49` today, `hier 23:55`, then `24 déc. 18:30`,
+ * with the year once it is another one.
+ */
+export function formatMessageTime(timestamp: number, now: number = Date.now()): string {
+	const date = new Date(timestamp);
+	const today = new Date(now);
+	const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+	const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+
+	if (date.toDateString() === today.toDateString()) return time;
+
+	if (date.toDateString() === yesterday.toDateString()) return `hier ${time}`;
+
+	const day = date.getFullYear() === today.getFullYear() ? DAY_MONTH : DAY_MONTH_YEAR;
+
+	return `${day.format(date)} ${time}`;
+}
+
 function pad2(value: number): string {
 	return String(value).padStart(2, '0');
 }

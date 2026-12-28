@@ -7,6 +7,7 @@ import {
 } from '#lib/constants/index.ts';
 import {
 	formatContextLength,
+	formatMessageTime,
 	formatParameters,
 	formatRelativeTime,
 	formatTokensPerSecond
@@ -44,6 +45,24 @@ describe('formatParameters', () => {
 		expect(formatParameters(35_000_000_000)).toBe('35B');
 		expect(formatParameters(3_000_000)).toBe('3.00M');
 		expect(formatParameters(512)).toBe('512');
+	});
+});
+
+describe('formatMessageTime', () => {
+	const NOW = new Date(2027, 0, 1, 1, 49).getTime();
+	const at = (...parts: [number, number, number, number, number]) =>
+		formatMessageTime(new Date(...parts).getTime(), NOW);
+
+	it('gives the time alone today, and names yesterday across a new year', () => {
+		expect(at(2027, 0, 1, 0, 5)).toBe('00:05');
+		expect(at(2026, 11, 31, 23, 55)).toBe('hier 23:55');
+	});
+
+	it('gives the day before that, with the year once it is another one', () => {
+		expect(at(2026, 11, 30, 18, 30)).toBe('30 déc. 2026 18:30');
+		expect(
+			formatMessageTime(new Date(2027, 2, 4, 9, 7).getTime(), new Date(2027, 5, 1).getTime())
+		).toBe('4 mars 09:07');
 	});
 });
 

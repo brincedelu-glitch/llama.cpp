@@ -98,20 +98,19 @@ export class HarnessService {
 		return apiFetch<PlaceState>('/harnais/bulle', { authOnly: true, signal });
 	}
 
-	static setPlace(mode: Place, minutes: number | null): Promise<PlaceState> {
-		return apiFetch<PlaceState>('/harnais/bulle', {
-			body: JSON.stringify({ minutes, mode }),
-			method: 'POST'
-		});
-	}
-
 	static programs(): Promise<MachineProgram[]> {
 		return apiFetch<MachineProgram[]>('/harnais/applications', { authOnly: true });
 	}
 
 	static saveMission(
 		conversationId: string,
-		change: { fait?: boolean; mission?: string; numero?: number }
+		change: {
+			fait?: boolean;
+			mission?: string;
+			numero?: number;
+			/** Emptied before the rest is written; the harness keeps the old ones aside. */
+			vider?: ('carnet' | 'liste' | 'mission')[];
+		}
 	): Promise<Mission> {
 		return apiFetch<Mission>(missionPath(conversationId), {
 			body: JSON.stringify(change),
@@ -135,5 +134,12 @@ export class HarnessService {
 		}
 
 		return response.blob();
+	}
+
+	static setPlace(mode: Place, minutes: number | null): Promise<PlaceState> {
+		return apiFetch<PlaceState>('/harnais/bulle', {
+			body: JSON.stringify({ minutes, mode }),
+			method: 'POST'
+		});
 	}
 }
